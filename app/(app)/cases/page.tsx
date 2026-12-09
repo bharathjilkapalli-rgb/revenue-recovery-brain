@@ -3,20 +3,13 @@
 import React, { useState, useMemo } from 'react';
 import {
   Search,
-  Filter,
   CheckCircle2,
-  AlertTriangle,
-  Lock,
-  Sparkles,
   Zap,
-  ArrowUpDown,
   ChevronLeft,
   ChevronRight,
-  Download,
   Layers,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
-import { CaseStatus, RecoveryCase } from '@/types';
 
 export default function CasesPage() {
   const { cases, openInvestigation, bulkExecuteHighProbability, environment } = useRecovery();

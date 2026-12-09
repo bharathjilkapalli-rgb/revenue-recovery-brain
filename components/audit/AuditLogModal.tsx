@@ -3,10 +3,6 @@
 import React from 'react';
 import {
   X,
-  Shield,
-  Clock,
-  CheckCircle2,
-  Database,
   FileText,
   User,
   Cpu,

@@ -4,14 +4,6 @@ import React, { useState } from 'react';
 import {
   AlertTriangle,
   Zap,
-  ShieldCheck,
-  CheckCircle2,
-  Clock,
-  ArrowRight,
-  Sparkles,
-  ChevronRight,
-  Filter,
-  UserCheck,
   Smartphone,
   Layers,
   Play,
@@ -203,7 +195,9 @@ export function ActionTriageQueue() {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            approveHumanReview(c.id);
+                            void approveHumanReview(c.id).catch((err) =>
+                              console.warn('Approval failed:', err)
+                            );
                           }}
                           className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold transition-all"
                         >

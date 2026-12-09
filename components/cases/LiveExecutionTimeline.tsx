@@ -4,12 +4,7 @@ import React, { useState, useEffect } from 'react';
 import {
   CheckCircle2,
   Loader2,
-  Clock,
-  Send,
-  Link as LinkIcon,
-  ShieldCheck,
   Zap,
-  Sparkles,
 } from 'lucide-react';
 import { RecoveryCase } from '@/types';
 

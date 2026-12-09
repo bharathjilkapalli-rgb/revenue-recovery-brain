@@ -7,14 +7,11 @@ import {
   ShieldCheck,
   AlertTriangle,
   CheckCircle2,
-  Clock,
-  ArrowRight,
   TrendingUp,
   User,
   CreditCard,
   Zap,
   Cpu,
-  Send,
   Lock,
   Smartphone,
 } from 'lucide-react';
@@ -28,7 +25,6 @@ export function CaseInvestigationModal() {
     closeInvestigation,
     executeRecovery,
     approveHumanReview,
-    changeStrategy,
     openCustomerExperience,
   } = useRecovery();
 
@@ -39,7 +35,6 @@ export function CaseInvestigationModal() {
 
   const { payment, customer, diagnosis, prediction, customerContext, strategy, guardrail, status } = activeCase;
 
-  const currentAction = selectedStrategyAction || strategy.recommendedAction;
   const isRecovered = status === 'RECOVERED';
   const isBlocked = guardrail.status === 'BLOCKED';
   const requiresApproval = guardrail.status === 'HUMAN_APPROVAL_REQUIRED';
@@ -359,7 +354,11 @@ export function CaseInvestigationModal() {
 
               {requiresApproval && (
                 <button
-                  onClick={() => approveHumanReview(activeCase.id)}
+                  onClick={() =>
+                    void approveHumanReview(activeCase.id).catch((err) =>
+                      console.warn('Approval failed:', err)
+                    )
+                  }
                   className="px-4 py-2 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold transition-all"
                 >
                   Approve High-Value Override

@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import {
-  Cpu,
   Search,
   Sparkles,
   UserCheck,
@@ -10,12 +9,8 @@ import {
   ShieldCheck,
   Zap,
   RotateCcw,
-  ArrowDown,
-  CheckCircle2,
-  Clock,
   Code2,
 } from 'lucide-react';
-import { useRecovery } from '@/lib/store/recoveryContext';
 
 const AGENT_NODES = [
   {

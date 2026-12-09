@@ -33,3 +33,10 @@ yarn-error.log*
 # TypeScript
 *.tsbuildinfo
 next-env.d.ts
+
+# SQLite database (created at DATABASE_PATH)
+/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm

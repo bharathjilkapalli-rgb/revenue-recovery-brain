@@ -46,10 +46,10 @@ export function validateRazorpayWebhookSignature(
       isValid,
       reason: isValid ? 'SIGNATURE_VERIFIED' : 'INVALID_SIGNATURE: Signature mismatch.',
     };
-  } catch (err: any) {
+  } catch (err) {
     return {
       isValid: false,
-      reason: `VERIFICATION_ERROR: ${err.message}`,
+      reason: `VERIFICATION_ERROR: ${err instanceof Error ? err.message : String(err)}`,
     };
   }
 }

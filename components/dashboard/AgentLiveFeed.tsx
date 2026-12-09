@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Cpu, Clock, Zap, CheckCircle2, AlertTriangle, ShieldCheck, FileText } from 'lucide-react';
+import { FileText } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
 export function AgentLiveFeed() {

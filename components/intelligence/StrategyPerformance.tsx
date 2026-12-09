@@ -4,12 +4,8 @@ import React from 'react';
 import {
   TrendingUp,
   RotateCcw,
-  Zap,
-  CheckCircle2,
-  Clock,
   ArrowUpRight,
   Sparkles,
-  Layers,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
@@ -49,7 +45,7 @@ const LEARNING_RULES = [
 ];
 
 export function StrategyPerformance() {
-  const { strategyStats, metrics, environment } = useRecovery();
+  const { strategyStats, environment } = useRecovery();
 
   const totalRecordedOutcomes = strategyStats.reduce((acc, s) => acc + s.totalCases, 0);
   const totalRecoveredAcrossStrategies = strategyStats.reduce((acc, s) => acc + s.totalRevenueRecovered, 0);

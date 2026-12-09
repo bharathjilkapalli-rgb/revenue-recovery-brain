@@ -3,14 +3,7 @@
 import React, { useState } from 'react';
 import {
   X,
-  Phone,
-  MessageSquare,
-  Sparkles,
-  ArrowRight,
-  ShieldCheck,
-  CheckCircle2,
   Lock,
-  CreditCard,
   Zap,
   Smartphone,
   Check,
@@ -32,7 +25,7 @@ export function CustomerExperienceModal() {
 
   if (!customerExperienceCase) return null;
 
-  const { payment, customer, strategy } = customerExperienceCase;
+  const { payment, customer } = customerExperienceCase;
   const firstName = customer.name.split(' ')[0];
   const formattedAmount = `₹${payment.amount.toLocaleString('en-IN')}`;
   const shortId = (payment.id || payment.externalPaymentId || 'rec').replace('pay_', '');
@@ -40,9 +33,10 @@ export function CustomerExperienceModal() {
 
   const handlePayNow = () => {
     setIsAuthorizing(true);
-    setTimeout(() => {
+    window.setTimeout(() => {
       setIsAuthorizing(false);
-      completeCustomerPayment(customerExperienceCase.id);
+      // Failure keeps the preview open instead of pretending payment settled.
+      void completeCustomerPayment(customerExperienceCase.id).catch(() => {});
     }, 1200);
   };
 

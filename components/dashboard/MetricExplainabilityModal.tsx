@@ -5,12 +5,7 @@ import {
   X,
   Calculator,
   Database,
-  Clock,
-  Sparkles,
-  ShieldCheck,
   CheckCircle2,
-  Info,
-  Layers,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 

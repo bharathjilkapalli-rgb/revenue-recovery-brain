@@ -6,14 +6,7 @@ import {
   ArrowRight,
   ArrowLeft,
   X,
-  ShieldAlert,
-  Cpu,
   CheckCircle2,
-  TrendingUp,
-  UserCheck,
-  Zap,
-  PhoneCall,
-  RotateCcw,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
@@ -105,7 +98,7 @@ const TOUR_STEPS = [
 ];
 
 export function GuidedTourModal() {
-  const { isTourOpen, closeTour, openInvestigation, cases, openSimulator } = useRecovery();
+  const { isTourOpen, closeTour, openInvestigation, cases } = useRecovery();
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
 
   if (!isTourOpen) return null;

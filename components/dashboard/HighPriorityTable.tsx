@@ -3,21 +3,13 @@
 import React from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight,
-  Sparkles,
-  ShieldCheck,
-  AlertCircle,
-  Clock,
   CheckCircle2,
-  Lock,
   ChevronRight,
-  Layers,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
-import { RecoveryCase } from '@/types';
 
 export function HighPriorityTable() {
-  const { cases, openInvestigation, executeRecovery, environment } = useRecovery();
+  const { cases, openInvestigation } = useRecovery();
 
   const priorityCases = cases.slice(0, 7);
 

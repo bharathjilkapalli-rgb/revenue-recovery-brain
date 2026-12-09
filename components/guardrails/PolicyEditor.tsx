@@ -3,13 +3,9 @@
 import React, { useState } from 'react';
 import {
   ShieldCheck,
-  Lock,
-  AlertTriangle,
   Sliders,
   CheckCircle2,
   Save,
-  RotateCcw,
-  Zap,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 import { RecoveryAction } from '@/types';
@@ -27,6 +23,7 @@ export function PolicyEditor() {
   const { policy, updatePolicy } = useRecovery();
   const [localPolicy, setLocalPolicy] = useState(policy);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Simulator state
   const [simAmount, setSimAmount] = useState<number>(4999);
@@ -41,10 +38,16 @@ export function PolicyEditor() {
     setLocalPolicy({ ...localPolicy, allowedActions: updated });
   };
 
-  const handleSave = () => {
-    updatePolicy(localPolicy);
-    setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2500);
+  const handleSave = async () => {
+    setSaveError(null);
+    try {
+      await updatePolicy(localPolicy);
+      setSavedSuccess(true);
+      setTimeout(() => setSavedSuccess(false), 2500);
+    } catch (err) {
+      // e.g. a viewer-role session hitting the admin-only policy endpoint
+      setSaveError(err instanceof Error ? err.message : 'Could not save policies.');
+    }
   };
 
   // Test Guardrail Simulator calculation
@@ -90,6 +93,12 @@ export function PolicyEditor() {
             <span>{savedSuccess ? 'Policies Saved & Applied!' : 'Save Policies'}</span>
           </button>
         </div>
+
+        {saveError && (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+            {saveError}
+          </div>
+        )}
 
         {/* Sliders & Thresholds */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">

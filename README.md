@@ -76,7 +76,7 @@ flowchart TD
 ## 🚀 Quick Start Guide
 
 ### Prerequisites
-- Node.js 18.x or 20.x
+- Node.js 22.x or 24.x (LTS)
 - npm or yarn
 
 ### 1. Clone the Repository
@@ -107,6 +107,26 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to view the 
 npm run build
 npm start
 ```
+
+---
+
+## ✅ Quality Gates
+
+Every push and pull request runs the full gate in GitHub Actions (`.github/workflows/ci.yml`):
+
+```bash
+npm run lint       # ESLint (next/core-web-vitals + typescript)
+npm run typecheck  # tsc --noEmit
+npm test           # node:test — 93 unit + integration tests
+npm run build      # production build
+```
+
+The test suite covers session-token signing/expiry/tampering, password hashing, role-based
+access control, multi-tenant data isolation (org + TEST/LIVE environment scoping), SQL metric
+aggregation, transaction rollback, first-boot seed idempotency, the full auth API flow,
+webhook HMAC verification + idempotent ingestion, the Edge middleware session gate, and the
+agent guardrail pipeline. Tests run against isolated temporary SQLite files — the development
+database is never touched.
 
 ---
 

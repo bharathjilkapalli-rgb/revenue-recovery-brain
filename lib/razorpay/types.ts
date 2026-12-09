@@ -69,10 +69,10 @@ export interface RazorpayWebhookPayload {
       entity: RazorpayPaymentLinkEntity;
     };
     order?: {
-      entity: any;
+      entity: Record<string, unknown>;
     };
     subscription?: {
-      entity: any;
+      entity: Record<string, unknown>;
     };
   };
   created_at: number;

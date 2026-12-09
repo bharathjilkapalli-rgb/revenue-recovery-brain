@@ -4,13 +4,9 @@ import React, { useState } from 'react';
 import {
   X,
   Link as LinkIcon,
-  ShieldCheck,
   CheckCircle2,
-  AlertCircle,
   Copy,
-  Zap,
   Globe,
-  Key,
   Lock,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';

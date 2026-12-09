@@ -1,30 +1,123 @@
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import {
   AppEnvironment,
-  RecoveryCase,
-  Payment,
+  AuditLogRecord,
   Customer,
-  MerchantPolicy,
-  StrategyPerformanceStat,
-  AgentActivityLog,
-  RevenueLeakItem,
-  CopilotMessage,
-  RecoveryAction,
+  CustomerSegment,
   ExecutionOutput,
   FailureReason,
-  PaymentMethod,
-  CustomerSegment,
-  AuditLogRecord,
+  MerchantPolicy,
   MetricExplainability,
+  Payment,
+  PaymentMethod,
+  RecoveryAction,
+  RecoveryCase,
+  RevenueLeakItem,
+  StrategyPerformanceStat,
+  CopilotMessage,
 } from '@/types';
-import { db } from '@/lib/db/store';
-import { createAuditLog } from '@/lib/db/audit';
-import { runExecutionAgent } from '@/lib/agents/executionAgent';
-import { TEST_REVENUE_LEAKS } from '@/lib/test/demoData';
+import { TEST_REVENUE_LEAKS } from '@/lib/test/revenueLeaks';
+
+/**
+ * Client-side store.
+ *
+ * This used to import `lib/db/store` directly, which meant the browser ran its
+ * own copy of the "database" that could never see server-side writes (webhooks,
+ * other tabs, other users). It is now a thin API client: every read goes
+ * through `/api/bootstrap` and every write through a mutation endpoint, so the
+ * server is the single source of truth.
+ */
+
+/** Fields the client reads out of mutation responses. */
+interface PostResponse {
+  policy?: MerchantPolicy;
+  case?: RecoveryCase;
+  execution?: ExecutionOutput;
+  [key: string]: unknown;
+}
+
+export interface SessionInfo {
+  userId: string;
+  userName: string;
+  userEmail: string;
+  organizationId: string;
+  organizationName: string;
+  role: 'owner' | 'admin' | 'analyst' | 'viewer';
+}
+
+export interface WorkspaceMetrics {
+  revenueAtRisk: number;
+  predictedRecoverable: number;
+  recoveredRevenue: number;
+  recoveryRate: number;
+  aiImpactRate: number | null;
+  hasEnoughData: boolean;
+  totalFailedCount: number;
+  investigatedCount: number;
+  recoverableCount: number;
+  executedCount: number;
+  activeCaseCount: number;
+  lastCalculatedAt: string;
+  isDemoData: boolean;
+}
+
+type ExplainabilityMap = Record<
+  MetricExplainability['metricKey'],
+  MetricExplainability
+>;
+
+const EMPTY_METRICS: WorkspaceMetrics = {
+  revenueAtRisk: 0,
+  predictedRecoverable: 0,
+  recoveredRevenue: 0,
+  recoveryRate: 0,
+  aiImpactRate: null,
+  hasEnoughData: false,
+  totalFailedCount: 0,
+  investigatedCount: 0,
+  recoverableCount: 0,
+  executedCount: 0,
+  activeCaseCount: 0,
+  lastCalculatedAt: new Date().toISOString(),
+  isDemoData: true,
+};
+
+/** Used only until the server returns the stored policy. */
+const FALLBACK_POLICY: MerchantPolicy = {
+  maximumRetryAttempts: 3,
+  maximumContactAttempts: 3,
+  automaticRecoveryLimit: 50000,
+  highValueApprovalThreshold: 45000,
+  allowPlanDowngrades: true,
+  allowedActions: [
+    'SEND_PAYMENT_LINK',
+    'SMART_RETRY_NOW',
+    'RETRY_AT_OPTIMAL_TIME',
+    'SUGGEST_ALTERNATE_PAYMENT_METHOD',
+    'SEND_PERSONALIZED_REMINDER',
+    'OFFER_PLAN_DOWNGRADE',
+    'ESCALATE_TO_HUMAN',
+  ],
+  blockedActions: [],
+  requireApprovalForHighRisk: true,
+  updatedAt: new Date().toISOString(),
+};
 
 interface RecoveryContextType {
+  session: SessionInfo | null;
+  signOut: () => Promise<void>;
+  isLoading: boolean;
+  loadError: string | null;
+
   environment: AppEnvironment;
   setEnvironment: (env: AppEnvironment) => void;
   cases: RecoveryCase[];
@@ -32,7 +125,6 @@ interface RecoveryContextType {
   customers: Customer[];
   policy: MerchantPolicy;
   strategyStats: StrategyPerformanceStat[];
-  agentLogs: AgentActivityLog[];
   revenueLeaks: RevenueLeakItem[];
   copilotMessages: CopilotMessage[];
   auditLogs: AuditLogRecord[];
@@ -47,41 +139,28 @@ interface RecoveryContextType {
   isConnectionModalOpen: boolean;
   isAuditModalOpen: boolean;
   activeLeakId: string | null;
-  metrics: {
-    revenueAtRisk: number;
-    predictedRecoverable: number;
-    recoveredRevenue: number;
-    recoveryRate: number;
-    aiImpactRate: number | null;
-    hasEnoughData: boolean;
-    totalFailedCount: number;
-    investigatedCount: number;
-    recoverableCount: number;
-    executedCount: number;
-    activeCaseCount: number;
-    lastCalculatedAt: string;
-    isDemoData: boolean;
-  };
+  metrics: WorkspaceMetrics;
+
   openInvestigation: (caseId: string) => void;
   closeInvestigation: () => void;
   executeRecovery: (caseId: string, customStrategy?: RecoveryAction) => Promise<ExecutionOutput>;
-  approveHumanReview: (caseId: string) => void;
-  bulkExecuteHighProbability: () => void;
-  updatePolicy: (newPolicy: Partial<MerchantPolicy>) => void;
-  changeStrategy: (caseId: string, action: RecoveryAction) => void;
+  approveHumanReview: (caseId: string) => Promise<void>;
+  bulkExecuteHighProbability: () => Promise<void>;
+  updatePolicy: (newPolicy: Partial<MerchantPolicy>) => Promise<void>;
+  changeStrategy: (caseId: string, action: RecoveryAction) => Promise<void>;
   addCopilotMessage: (message: Omit<CopilotMessage, 'id' | 'timestamp'>) => void;
   dismissCelebration: () => void;
   fixRevenueLeak: (leakId: string) => void;
   openCustomerExperience: (caseId: string) => void;
   closeCustomerExperience: () => void;
-  completeCustomerPayment: (caseId: string) => void;
+  completeCustomerPayment: (caseId: string) => Promise<void>;
   openSimulator: () => void;
   closeSimulator: () => void;
   openTour: () => void;
   closeTour: () => void;
   openLeakWizard: (leakId: string) => void;
   closeLeakWizard: () => void;
-  openExplainability: (key: MetricExplainability['metricKey']) => void;
+  openExplainability: (key: MetricExplainability['metricKey']) => Promise<void>;
   closeExplainability: () => void;
   openConnectionModal: () => void;
   closeConnectionModal: () => void;
@@ -93,34 +172,49 @@ interface RecoveryContextType {
     failureReason: FailureReason;
     paymentMethod: PaymentMethod;
     segment: CustomerSegment;
-  }) => RecoveryCase;
+  }) => Promise<RecoveryCase>;
   runGoldenDemoScenario: () => Promise<void>;
-  refreshStore: () => void;
+  refreshStore: () => Promise<void>;
 }
 
 const RecoveryContext = createContext<RecoveryContextType | undefined>(undefined);
 
+const GOLDEN_DEMO_CASE_ID = 'case_pay_test_9820';
+
 export function RecoveryProvider({ children }: { children: React.ReactNode }) {
   const [environment, setEnvironmentState] = useState<AppEnvironment>('TEST');
+  const [session, setSession] = useState<SessionInfo | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadedEnvironment, setLoadedEnvironment] = useState<AppEnvironment | null>(null);
+  const [pendingCaseId, setPendingCaseId] = useState<string | null>(null);
+
   const [cases, setCases] = useState<RecoveryCase[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
-  const [policy, setPolicy] = useState<MerchantPolicy>(db.getPolicy('TEST'));
+  const [policy, setPolicy] = useState<MerchantPolicy>(FALLBACK_POLICY);
   const [strategyStats, setStrategyStats] = useState<StrategyPerformanceStat[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [metrics, setMetrics] = useState<WorkspaceMetrics>(EMPTY_METRICS);
+  const [explainabilityMap, setExplainabilityMap] = useState<ExplainabilityMap | null>(null);
   const [revenueLeaks, setRevenueLeaks] = useState<RevenueLeakItem[]>(TEST_REVENUE_LEAKS);
+
   const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
   const [executingCaseId, setExecutingCaseId] = useState<string | null>(null);
-  const [recentRecoveredCase, setRecentRecoveredCase] = useState<{ caseObj: RecoveryCase; execution: ExecutionOutput } | null>(null);
+  const [recentRecoveredCase, setRecentRecoveredCase] = useState<{
+    caseObj: RecoveryCase;
+    execution: ExecutionOutput;
+  } | null>(null);
   const [customerExpCaseId, setCustomerExpCaseId] = useState<string | null>(null);
-  const [activeExplainability, setActiveExplainability] = useState<MetricExplainability | null>(null);
+  const [activeExplainability, setActiveExplainability] =
+    useState<MetricExplainability | null>(null);
+
   const [isSimulatorOpen, setIsSimulatorOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
   const [isLeakWizardOpen, setIsLeakWizardOpen] = useState(false);
   const [isConnectionModalOpen, setIsConnectionModalOpen] = useState(false);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
   const [activeLeakId, setActiveLeakId] = useState<string | null>(null);
-  const [agentLogs, setAgentLogs] = useState<AgentActivityLog[]>([]);
 
   const [copilotMessages, setCopilotMessages] = useState<CopilotMessage[]>([
     {
@@ -137,49 +231,267 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
     },
   ]);
 
-  // Sync state from Database store
-  const refreshStore = useCallback(() => {
-    db.setEnvironment(environment);
-    setCases([...db.getCases(environment)]);
-    setPayments([...db.getPayments(environment)]);
-    setCustomers([...db.getCustomers(environment)]);
-    setPolicy({ ...db.getPolicy(environment) });
-    setStrategyStats([...db.getStrategyPerformance(environment)]);
-    setAuditLogs([...db.getAuditLogs(environment)]);
-    if (environment === 'LIVE') {
-      setRevenueLeaks([]);
-    } else {
-      setRevenueLeaks(TEST_REVENUE_LEAKS);
+  // -------------------------------------------------------------------------
+  // Reads
+  // -------------------------------------------------------------------------
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/me')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        setSession({
+          userId: data.user.id,
+          userName: data.user.name,
+          userEmail: data.user.email,
+          organizationId: data.organization.id,
+          organizationName: data.organization.name,
+          role: data.role,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const refreshStore = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/bootstrap?env=${environment}`, { cache: 'no-store' });
+
+      if (res.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+      if (!res.ok) throw new Error(`Could not load workspace data (${res.status}).`);
+
+      const data = await res.json();
+      setCases(data.cases ?? []);
+      setPayments(data.payments ?? []);
+      setCustomers(data.customers ?? []);
+      setPolicy(data.policy ?? FALLBACK_POLICY);
+      setStrategyStats(data.strategyStats ?? []);
+      setAuditLogs(data.auditLogs ?? []);
+      setMetrics(data.metrics ?? EMPTY_METRICS);
+      setExplainabilityMap(data.explainability ?? null);
+      setRevenueLeaks(environment === 'LIVE' ? [] : TEST_REVENUE_LEAKS);
+      setLoadedEnvironment(environment);
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Failed to load workspace data.');
+    } finally {
+      setIsLoading(false);
     }
   }, [environment]);
 
   useEffect(() => {
     refreshStore();
-  }, [environment, refreshStore]);
+  }, [refreshStore]);
 
-  const setEnvironment = useCallback((env: AppEnvironment) => {
-    setEnvironmentState(env);
-    db.setEnvironment(env);
-    db.addAuditLog(
-      createAuditLog('ENVIRONMENT_SWITCHED', 'MERCHANT', 'environment', `Switched application environment to ${env} MODE.`, 'MERCHANT_USER'),
-      env
-    );
+  // -------------------------------------------------------------------------
+  // Mutations — every one of these hits the server, then re-reads the truth
+  // -------------------------------------------------------------------------
+
+  const post = useCallback(
+    async (path: string, body?: unknown): Promise<PostResponse> => {
+      const separator = path.includes('?') ? '&' : '?';
+      const res = await fetch(`${path}${separator}env=${environment}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body ?? {}),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401) {
+        window.location.href = '/login';
+        throw new Error('Authentication required.');
+      }
+      if (!res.ok) throw new Error(data.error || 'Request failed.');
+      return data;
+    },
+    [environment]
+  );
+
+  const executeRecovery = useCallback(
+    async (caseId: string, customStrategy?: RecoveryAction): Promise<ExecutionOutput> => {
+      setExecutingCaseId(caseId);
+      try {
+        const data = await post(`/api/recovery/${encodeURIComponent(caseId)}/execute`, {
+          strategy: customStrategy,
+        });
+        await refreshStore();
+        return data.execution as ExecutionOutput;
+      } finally {
+        setExecutingCaseId(null);
+      }
+    },
+    [post, refreshStore]
+  );
+
+  const approveHumanReview = useCallback(
+    async (caseId: string) => {
+      await post(`/api/recovery/${encodeURIComponent(caseId)}/approve`);
+      await refreshStore();
+    },
+    [post, refreshStore]
+  );
+
+  const bulkExecuteHighProbability = useCallback(async () => {
+    await post('/api/cases/bulk-execute');
+    await refreshStore();
+  }, [post, refreshStore]);
+
+  const updatePolicy = useCallback(
+    async (newPolicyFields: Partial<MerchantPolicy>) => {
+      const data = await post('/api/policy', newPolicyFields);
+      if (data?.policy) setPolicy(data.policy);
+      await refreshStore();
+    },
+    [post, refreshStore]
+  );
+
+  const changeStrategy = useCallback(
+    async (caseId: string, action: RecoveryAction) => {
+      await post(`/api/cases/${encodeURIComponent(caseId)}/strategy`, { action });
+      await refreshStore();
+    },
+    [post, refreshStore]
+  );
+
+  const completeCustomerPayment = useCallback(
+    async (caseId: string) => {
+      const data = await post(`/api/cases/${encodeURIComponent(caseId)}/settle`);
+      const targetCase = data.case as RecoveryCase | undefined;
+
+      setCustomerExpCaseId(null);
+      if (targetCase) {
+        setRecentRecoveredCase({
+          caseObj: targetCase,
+          execution: {
+            status: 'SUCCESS',
+            recoveryChannel:
+              targetCase.customer.preferredPaymentMethod === 'UPI' ? 'UPI_LINK' : 'WHATSAPP',
+            messagePreview: `Payment confirmed for ${targetCase.customer.name}`,
+            timeElapsedSeconds: 2.14,
+            recoveredAmount: targetCase.payment.amount,
+            executionTimestamp: new Date().toISOString(),
+            steps: targetCase.execution?.steps || [],
+          },
+        });
+      }
+      await refreshStore();
+    },
+    [post, refreshStore]
+  );
+
+  const simulateNewPaymentFailure = useCallback(
+    async (params: {
+      customerName: string;
+      amount: number;
+      failureReason: FailureReason;
+      paymentMethod: PaymentMethod;
+      segment: CustomerSegment;
+    }): Promise<RecoveryCase> => {
+      const data = await post('/api/test/simulate-event', params);
+      await refreshStore();
+      return data.case as RecoveryCase;
+    },
+    [post, refreshStore]
+  );
+
+  // -------------------------------------------------------------------------
+  // Demo audit entry (best effort — never blocks the UI)
+  // -------------------------------------------------------------------------
+
+  const recordOperatorAudit = useCallback(
+    (entry: {
+      action: string;
+      resourceType: AuditLogRecord['resourceType'];
+      resourceId: string;
+      details: string;
+    }) => {
+      fetch(`/api/audit?env=${environment}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(entry),
+      }).catch(() => {});
+    },
+    [environment]
+  );
+
+  const fixRevenueLeak = useCallback(
+    (leakId: string) => {
+      const leak = revenueLeaks.find((l) => l.id === leakId);
+      if (!leak) return;
+
+      setRevenueLeaks((prev) => prev.filter((l) => l.id !== leakId));
+      recordOperatorAudit({
+        action: 'SYSTEMIC_LEAK_MITIGATED',
+        resourceType: 'RECOVERY_CASE',
+        resourceId: leak.id,
+        details: `Mitigated leak "${leak.title}" affecting ${leak.affectedCustomersCount} accounts.`,
+      });
+    },
+    [revenueLeaks, recordOperatorAudit]
+  );
+
+  // -------------------------------------------------------------------------
+  // Derived state
+  // -------------------------------------------------------------------------
+
+  const activeCase = useMemo(
+    () => (activeCaseId ? cases.find((c) => c.id === activeCaseId || c.paymentId === activeCaseId) ?? null : null),
+    [cases, activeCaseId]
+  );
+
+  const customerExperienceCase = useMemo(
+    () =>
+      customerExpCaseId
+        ? cases.find((c) => c.id === customerExpCaseId || c.paymentId === customerExpCaseId) ?? null
+        : null,
+    [cases, customerExpCaseId]
+  );
+
+  // Resolves the golden-path demo case once TEST data has landed.
+  useEffect(() => {
+    if (!pendingCaseId || loadedEnvironment !== 'TEST') return;
+    const target =
+      cases.find((c) => c.id === pendingCaseId || c.paymentId === pendingCaseId) ??
+      cases.find((c) => c.isDemoCase) ??
+      cases[0];
+    if (target) {
+      setActiveCaseId(target.id);
+      setPendingCaseId(null);
+    }
+  }, [pendingCaseId, cases, loadedEnvironment]);
+
+  const signOut = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Session cookie is cleared client-side by the redirect either way.
+    }
+    window.location.href = '/login';
   }, []);
 
-  // Compute live metrics dynamically from DB
-  const metrics = useMemo(() => {
-    return db.getMetrics(environment);
-  }, [cases, strategyStats, environment]);
+  const setEnvironment = useCallback(
+    (env: AppEnvironment) => {
+      if (env === environment) return;
+      setEnvironmentState(env);
+      recordOperatorAudit({
+        action: 'ENVIRONMENT_SWITCHED',
+        resourceType: 'MERCHANT',
+        resourceId: 'environment',
+        details: `Switched application environment to ${env} MODE.`,
+      });
+    },
+    [environment, recordOperatorAudit]
+  );
 
-  const activeCase = useMemo(() => {
-    if (!activeCaseId) return null;
-    return cases.find(c => c.id === activeCaseId || c.paymentId === activeCaseId) || null;
-  }, [cases, activeCaseId]);
-
-  const customerExperienceCase = useMemo(() => {
-    if (!customerExpCaseId) return null;
-    return cases.find(c => c.id === customerExpCaseId || c.paymentId === customerExpCaseId) || null;
-  }, [cases, customerExpCaseId]);
+  // -------------------------------------------------------------------------
+  // Modal / UI state
+  // -------------------------------------------------------------------------
 
   const openInvestigation = useCallback((caseId: string) => setActiveCaseId(caseId), []);
   const closeInvestigation = useCallback(() => setActiveCaseId(null), []);
@@ -194,197 +506,35 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
   const closeConnectionModal = useCallback(() => setIsConnectionModalOpen(false), []);
   const openAuditModal = useCallback(() => setIsAuditModalOpen(true), []);
   const closeAuditModal = useCallback(() => setIsAuditModalOpen(false), []);
+  const closeExplainability = useCallback(() => setActiveExplainability(null), []);
 
-  const openExplainability = useCallback((key: MetricExplainability['metricKey']) => {
-    setActiveExplainability(db.getMetricExplainability(key, environment));
-  }, [environment]);
-
-  const closeExplainability = useCallback(() => {
-    setActiveExplainability(null);
-  }, []);
+  const openExplainability = useCallback(
+    async (key: MetricExplainability['metricKey']) => {
+      const cached = explainabilityMap?.[key];
+      if (cached) {
+        setActiveExplainability(cached);
+        return;
+      }
+      try {
+        const res = await fetch(`/api/metrics?env=${environment}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        setActiveExplainability(data.explainability?.[key] ?? null);
+      } catch {
+        // Modal simply does not open; the underlying data is unaffected.
+      }
+    },
+    [explainabilityMap, environment]
+  );
 
   const openLeakWizard = useCallback((leakId: string) => {
     setActiveLeakId(leakId);
     setIsLeakWizardOpen(true);
   }, []);
-
   const closeLeakWizard = useCallback(() => {
     setIsLeakWizardOpen(false);
     setActiveLeakId(null);
   }, []);
-
-  // Complete Customer Payment from Smartphone Preview
-  const completeCustomerPayment = useCallback((caseId: string) => {
-    const targetCase = cases.find(c => c.id === caseId || c.paymentId === caseId);
-    if (!targetCase) return;
-
-    targetCase.status = 'RECOVERED';
-    targetCase.actualRecoveredAmount = targetCase.payment.amount;
-    targetCase.updatedAt = new Date().toISOString();
-
-    db.saveCase(targetCase, environment);
-    db.recordStrategyOutcome(
-      {
-        id: `out_${Date.now()}`,
-        recoveryCaseId: targetCase.id,
-        strategy: targetCase.strategy.recommendedAction,
-        customerSegment: targetCase.customer.customerSegment,
-        failureType: targetCase.payment.failureReason,
-        result: 'SUCCESS',
-        recoveredAmount: targetCase.payment.amount,
-        recoveryTimeSeconds: 120,
-        createdAt: new Date().toISOString(),
-      },
-      environment
-    );
-
-    db.addAuditLog(
-      createAuditLog(
-        'PAYMENT_CONFIRMED_WEBHOOK',
-        'RECOVERY_CASE',
-        targetCase.id,
-        `Customer authorized payment of ₹${targetCase.payment.amount.toLocaleString('en-IN')}. Case closed as RECOVERED.`,
-        'WEBHOOK'
-      ),
-      environment
-    );
-
-    setCustomerExpCaseId(null);
-    setRecentRecoveredCase({
-      caseObj: targetCase,
-      execution: {
-        status: 'SUCCESS',
-        recoveryChannel: targetCase.customer.preferredPaymentMethod === 'UPI' ? 'UPI_LINK' : 'WHATSAPP',
-        messagePreview: `Payment confirmed for ${targetCase.customer.name}`,
-        timeElapsedSeconds: 2.14,
-        recoveredAmount: targetCase.payment.amount,
-        executionTimestamp: new Date().toISOString(),
-        steps: targetCase.execution?.steps || [],
-      },
-    });
-
-    refreshStore();
-  }, [cases, environment, refreshStore]);
-
-  // Execute recovery with dynamic execution agent
-  const executeRecovery = useCallback(async (caseId: string, customStrategy?: RecoveryAction): Promise<ExecutionOutput> => {
-    setExecutingCaseId(caseId);
-
-    const targetCase = cases.find(c => c.id === caseId || c.paymentId === caseId);
-    if (!targetCase) {
-      setExecutingCaseId(null);
-      throw new Error(`Case ${caseId} not found`);
-    }
-
-    const currentStrategy = customStrategy 
-      ? { ...targetCase.strategy, recommendedAction: customStrategy }
-      : targetCase.strategy;
-
-    const executionResult = await runExecutionAgent(
-      targetCase.payment,
-      targetCase.customer,
-      currentStrategy,
-      false // Await customer payment link completion
-    );
-
-    targetCase.execution = executionResult;
-    targetCase.status = 'PENDING_CUSTOMER_ACTION';
-    targetCase.updatedAt = new Date().toISOString();
-
-    db.saveCase(targetCase, environment);
-    db.addAuditLog(
-      createAuditLog(
-        'RECOVERY_DISPATCHED',
-        'RECOVERY_CASE',
-        targetCase.id,
-        `Dispatched ${currentStrategy.recommendedAction} link: ${executionResult.paymentLinkUrl}`,
-        'AI_AGENT'
-      ),
-      environment
-    );
-
-    setExecutingCaseId(null);
-    refreshStore();
-    return executionResult;
-  }, [cases, environment, refreshStore]);
-
-  const approveHumanReview = useCallback((caseId: string) => {
-    const targetCase = cases.find(c => c.id === caseId || c.paymentId === caseId);
-    if (!targetCase) return;
-
-    targetCase.guardrail = {
-      ...targetCase.guardrail,
-      status: 'APPROVED',
-      requiresHumanApproval: false,
-      reason: 'Approved explicitly by Merchant Admin override.',
-    };
-    targetCase.status = 'RECOVERY_READY';
-    targetCase.updatedAt = new Date().toISOString();
-
-    db.saveCase(targetCase, environment);
-    db.addAuditLog(
-      createAuditLog(
-        'CASE_APPROVED_MANUALLY',
-        'RECOVERY_CASE',
-        targetCase.id,
-        `Merchant Admin approved high-value recovery for ${targetCase.customer.name} (₹${targetCase.payment.amount}).`,
-        'MERCHANT_USER'
-      ),
-      environment
-    );
-
-    refreshStore();
-  }, [cases, environment, refreshStore]);
-
-  const bulkExecuteHighProbability = useCallback(() => {
-    const eligible = cases.filter(c => c.status === 'RECOVERY_READY' && c.prediction.recoveryProbability >= 0.75);
-
-    eligible.forEach(async (c) => {
-      const exec = await runExecutionAgent(c.payment, c.customer, c.strategy, false);
-      c.execution = exec;
-      c.status = 'PENDING_CUSTOMER_ACTION';
-      c.updatedAt = new Date().toISOString();
-      db.saveCase(c, environment);
-    });
-
-    db.addAuditLog(
-      createAuditLog(
-        'BULK_RECOVERY_DISPATCHED',
-        'RECOVERY_CASE',
-        'batch_queue',
-        `Dispatched automated recovery workflows for ${eligible.length} eligible cases.`,
-        'AI_AGENT'
-      ),
-      environment
-    );
-
-    refreshStore();
-  }, [cases, environment, refreshStore]);
-
-  const updatePolicy = useCallback((newPolicyFields: Partial<MerchantPolicy>) => {
-    const updated = db.updatePolicy(newPolicyFields, environment);
-    setPolicy(updated);
-    refreshStore();
-  }, [environment, refreshStore]);
-
-  const changeStrategy = useCallback((caseId: string, action: RecoveryAction) => {
-    const targetCase = cases.find(c => c.id === caseId || c.paymentId === caseId);
-    if (!targetCase) return;
-
-    const alt = targetCase.strategy.alternativeActions.find(a => a.action === action);
-    targetCase.strategy = {
-      ...targetCase.strategy,
-      recommendedAction: action,
-      recoveryProbability: alt?.recoveryProbability || targetCase.strategy.recoveryProbability,
-      expectedRecoveryValue: alt?.expectedValue || targetCase.strategy.expectedRecoveryValue,
-      confidence: alt?.confidence || targetCase.strategy.confidence,
-      reasoning: alt?.reasoning || targetCase.strategy.reasoning,
-    };
-    targetCase.updatedAt = new Date().toISOString();
-
-    db.saveCase(targetCase, environment);
-    refreshStore();
-  }, [cases, environment, refreshStore]);
 
   const addCopilotMessage = useCallback((message: Omit<CopilotMessage, 'id' | 'timestamp'>) => {
     const newMsg: CopilotMessage = {
@@ -392,162 +542,90 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
       id: `msg_${Date.now()}`,
       timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
     };
-    setCopilotMessages(prev => [...prev, newMsg]);
+    setCopilotMessages((prev) => [...prev, newMsg]);
   }, []);
 
-  const fixRevenueLeak = useCallback((leakId: string) => {
-    const leak = revenueLeaks.find(l => l.id === leakId);
-    if (!leak) return;
-
-    setRevenueLeaks(prev => prev.filter(l => l.id !== leakId));
-    db.addAuditLog(
-      createAuditLog(
-        'SYSTEMIC_LEAK_MITIGATED',
-        'RECOVERY_CASE',
-        leak.id,
-        `Mitigated leak "${leak.title}" affecting ${leak.affectedCustomersCount} accounts.`,
-        'MERCHANT_USER'
-      ),
-      environment
-    );
-  }, [revenueLeaks, environment]);
-
-  const simulateNewPaymentFailure = useCallback((params: {
-    customerName: string;
-    amount: number;
-    failureReason: FailureReason;
-    paymentMethod: PaymentMethod;
-    segment: CustomerSegment;
-  }): RecoveryCase => {
-    const newCustId = `cust_test_${Date.now().toString().slice(-4)}`;
-    const newPayId = `pay_test_${Math.floor(10000 + Math.random() * 89999)}`;
-
-    const newCustomer: Customer = {
-      id: newCustId,
-      externalCustomerId: newCustId,
-      name: params.customerName,
-      email: `${params.customerName.toLowerCase().replace(/[^a-z0-9]/g, '')}@example.com`,
-      phone: '+91 9800112233',
-      lifetimeValue: params.amount * 12,
-      subscriptionAgeMonths: params.segment === 'Loyal Customer' ? 14 : 3,
-      preferredPaymentMethod: params.paymentMethod,
-      preferredPaymentWindow: '19:00-22:00',
-      churnScore: params.segment === 'At-Risk Customer' ? 0.72 : 0.15,
-      customerSegment: params.segment,
-      successRate: params.segment === 'At-Risk Customer' ? 0.68 : 0.94,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    const newPayment: Payment = {
-      id: newPayId,
-      externalPaymentId: newPayId,
-      customerId: newCustId,
-      customerName: params.customerName,
-      amount: params.amount,
-      currency: 'INR',
-      status: 'failed',
-      method: params.paymentMethod,
-      failureReason: params.failureReason,
-      failureCode: `ERR_${params.failureReason.toUpperCase().replace(/\s+/g, '_')}`,
-      retryCount: 1,
-      subscriptionId: `sub_sim_${Math.floor(1000 + Math.random() * 9000)}`,
-      planName: 'Enterprise SaaS Annual',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    db.saveCustomer(newCustomer, environment);
-    db.savePayment(newPayment, environment);
-
-    const { orchestrateRecoveryCase } = require('@/lib/agents/orchestrator');
-    const newCase: RecoveryCase = orchestrateRecoveryCase(newPayment, newCustomer, db.getPolicy(environment));
-    newCase.isDemoCase = environment === 'TEST';
-    db.saveCase(newCase, environment);
-
-    db.addAuditLog(
-      createAuditLog(
-        'PAYMENT_FAILURE_DETECTED',
-        'PAYMENT',
-        newPayment.id,
-        `Payment failure intercepted for ${params.customerName} (₹${params.amount}, ${params.failureReason}). Case ${newCase.id} queued for recovery.`,
-        'AI_AGENT'
-      ),
-      environment
-    );
-
-    refreshStore();
-    return newCase;
-  }, [environment, refreshStore]);
-
-  // Golden Demo Scenario: Rahul S. ₹4,999 deterministic flow
   const runGoldenDemoScenario = useCallback(async () => {
-    setEnvironment('TEST');
-    const rahul = db.getCaseById('case_pay_test_9820', 'TEST') || db.getCases('TEST')[0];
-    if (rahul) {
-      setActiveCaseId(rahul.id);
-    }
-  }, [setEnvironment]);
+    if (environment !== 'TEST') setEnvironmentState('TEST');
 
-  return (
-    <RecoveryContext.Provider
-      value={{
-        environment,
-        setEnvironment,
-        cases,
-        payments,
-        customers,
-        policy,
-        strategyStats,
-        agentLogs,
-        revenueLeaks,
-        copilotMessages,
-        auditLogs,
-        activeCase,
-        executingCaseId,
-        recentRecoveredCase,
-        customerExperienceCase,
-        activeExplainability,
-        isSimulatorOpen,
-        isTourOpen,
-        isLeakWizardOpen,
-        isConnectionModalOpen,
-        isAuditModalOpen,
-        activeLeakId,
-        metrics,
-        openInvestigation,
-        closeInvestigation,
-        executeRecovery,
-        approveHumanReview,
-        bulkExecuteHighProbability,
-        updatePolicy,
-        changeStrategy,
-        addCopilotMessage,
-        dismissCelebration,
-        fixRevenueLeak,
-        openCustomerExperience,
-        closeCustomerExperience,
-        completeCustomerPayment,
-        openSimulator,
-        closeSimulator,
-        openTour,
-        closeTour,
-        openLeakWizard,
-        closeLeakWizard,
-        openExplainability,
-        closeExplainability,
-        openConnectionModal,
-        closeConnectionModal,
-        openAuditModal,
-        closeAuditModal,
-        simulateNewPaymentFailure,
-        runGoldenDemoScenario,
-        refreshStore,
-      }}
-    >
-      {children}
-    </RecoveryContext.Provider>
-  );
+    // Surface the case in the investigation modal even if the demo call fails,
+    // so the presenter always lands somewhere useful.
+    setPendingCaseId(GOLDEN_DEMO_CASE_ID);
+
+    try {
+      const data = await post('/api/test/demo-recovery', {
+        caseId: GOLDEN_DEMO_CASE_ID,
+      });
+      const targetCase = data.case as RecoveryCase | undefined;
+      const execution = data.execution as ExecutionOutput | undefined;
+      if (targetCase && execution) {
+        setRecentRecoveredCase({ caseObj: targetCase, execution });
+      }
+      await refreshStore();
+    } catch (err) {
+      // e.g. a viewer-role session — the case still opens for inspection.
+      console.warn('Golden demo execution failed:', err);
+    }
+  }, [environment, post, refreshStore]);
+
+  const value: RecoveryContextType = {
+    session,
+    signOut,
+    isLoading,
+    loadError,
+    environment,
+    setEnvironment,
+    cases,
+    payments,
+    customers,
+    policy,
+    strategyStats,
+    revenueLeaks,
+    copilotMessages,
+    auditLogs,
+    activeCase,
+    executingCaseId,
+    recentRecoveredCase,
+    customerExperienceCase,
+    activeExplainability,
+    isSimulatorOpen,
+    isTourOpen,
+    isLeakWizardOpen,
+    isConnectionModalOpen,
+    isAuditModalOpen,
+    activeLeakId,
+    metrics,
+    openInvestigation,
+    closeInvestigation,
+    executeRecovery,
+    approveHumanReview,
+    bulkExecuteHighProbability,
+    updatePolicy,
+    changeStrategy,
+    addCopilotMessage,
+    dismissCelebration,
+    fixRevenueLeak,
+    openCustomerExperience,
+    closeCustomerExperience,
+    completeCustomerPayment,
+    openSimulator,
+    closeSimulator,
+    openTour,
+    closeTour,
+    openLeakWizard,
+    closeLeakWizard,
+    openExplainability,
+    closeExplainability,
+    openConnectionModal,
+    closeConnectionModal,
+    openAuditModal,
+    closeAuditModal,
+    simulateNewPaymentFailure,
+    runGoldenDemoScenario,
+    refreshStore,
+  };
+
+  return <RecoveryContext.Provider value={value}>{children}</RecoveryContext.Provider>;
 }
 
 export function useRecovery() {

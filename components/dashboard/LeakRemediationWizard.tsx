@@ -4,16 +4,10 @@ import React, { useState } from 'react';
 import {
   X,
   AlertTriangle,
-  Sparkles,
-  CheckCircle2,
   ArrowRight,
   ArrowLeft,
-  Users,
   ShieldCheck,
   Zap,
-  TrendingUp,
-  CreditCard,
-  Send,
   Loader2,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';

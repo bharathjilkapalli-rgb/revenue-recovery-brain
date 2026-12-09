@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { AlertCircle, ArrowRight, ShieldCheck, Zap, Sparkles, CheckCircle2 } from 'lucide-react';
+import { AlertCircle, ArrowRight, Sparkles, CheckCircle2 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
 export function RevenueLeakBanner() {

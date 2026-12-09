@@ -1,46 +1,59 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db/store';
-import { orchestrateRecoveryCase } from '@/lib/agents/orchestrator';
+import { z } from 'zod';
+import { getAuth, hasAtLeast, unauthorized, forbidden } from '@/lib/auth/guard';
+import { getStore } from '@/lib/db/store';
 import { createAuditLog } from '@/lib/db/audit';
-import { Payment, Customer, FailureReason, PaymentMethod, CustomerSegment } from '@/types';
+import { orchestrateRecoveryCase } from '@/lib/agents/orchestrator';
+import { parseBody, serverError } from '@/lib/api/validation';
+import type { Customer, FailureReason, Payment, PaymentMethod, CustomerSegment } from '@/types';
 
+const bodySchema = z.object({
+  customerName: z.string().trim().min(1).max(60).default('Rohit Kapoor'),
+  amount: z.number().min(1).max(10_000_000).default(4999),
+  failureReason: z.string().default('Insufficient Funds'),
+  paymentMethod: z.string().default('UPI'),
+  segment: z.string().default('Loyal Customer'),
+  scenarioId: z.string().optional(),
+});
+
+/**
+ * Sandbox event generator. Hard-disabled outside TEST mode so a demo control
+ * can never inject fake cases into a production workspace.
+ */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const {
-      customerName = 'Rohit Kapoor',
-      amount = 4999,
-      failureReason = 'Insufficient Funds',
-      paymentMethod = 'UPI',
-      segment = 'Loyal Customer',
-      scenarioId,
-    } = body as {
-      customerName?: string;
-      amount?: number;
-      failureReason?: FailureReason;
-      paymentMethod?: PaymentMethod;
-      segment?: CustomerSegment;
-      scenarioId?: string;
-    };
+    const auth = await getAuth(req);
+    if (!auth) return unauthorized();
+    if (!hasAtLeast(auth, 'analyst')) {
+      return forbidden('Your role cannot generate test events.');
+    }
+
+    const body = await parseBody(req, bodySchema);
+    if (!body.ok) return body.response;
+
+    const data = body.data;
+    const store = getStore(auth.organizationId, 'TEST');
 
     const paymentId = `pay_test_${Date.now().toString().slice(-6)}`;
-    const customerId = `cust_test_${customerName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+    const customerId = `cust_test_${data.customerName.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
+    const now = new Date().toISOString();
 
     const customer: Customer = {
       id: customerId,
       externalCustomerId: customerId,
-      name: customerName,
-      email: `${customerName.toLowerCase().replace(/[^a-z0-9]/g, '')}@enterprise.in`,
+      name: data.customerName,
+      email: `${data.customerName.toLowerCase().replace(/[^a-z0-9]/g, '')}@enterprise.in`,
       phone: '+91 9899001122',
-      lifetimeValue: amount * 12,
-      subscriptionAgeMonths: segment === 'Loyal Customer' ? 18 : segment === 'High-Value Customer' ? 24 : 3,
-      preferredPaymentMethod: paymentMethod,
+      lifetimeValue: data.amount * 12,
+      subscriptionAgeMonths:
+        data.segment === 'Loyal Customer' ? 18 : data.segment === 'High-Value Customer' ? 24 : 3,
+      preferredPaymentMethod: data.paymentMethod as PaymentMethod,
       preferredPaymentWindow: '19:00-22:00',
-      churnScore: segment === 'At-Risk Customer' ? 0.75 : 0.12,
-      customerSegment: segment,
-      successRate: segment === 'At-Risk Customer' ? 0.65 : 0.94,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      churnScore: data.segment === 'At-Risk Customer' ? 0.75 : 0.12,
+      customerSegment: data.segment as CustomerSegment,
+      successRate: data.segment === 'At-Risk Customer' ? 0.65 : 0.94,
+      createdAt: now,
+      updatedAt: now,
     };
 
     const payment: Payment = {
@@ -48,42 +61,38 @@ export async function POST(req: NextRequest) {
       externalPaymentId: paymentId,
       customerId: customer.id,
       customerName: customer.name,
-      amount,
+      amount: data.amount,
       currency: 'INR',
       status: 'failed',
-      method: paymentMethod,
-      failureReason,
-      failureCode: `ERR_${failureReason.toUpperCase().replace(/\s+/g, '_')}`,
+      method: data.paymentMethod as PaymentMethod,
+      failureReason: data.failureReason as FailureReason,
+      failureCode: `ERR_${data.failureReason.toUpperCase().replace(/\s+/g, '_')}`,
       retryCount: 1,
       subscriptionId: `sub_test_${Math.floor(1000 + Math.random() * 9000)}`,
       planName: 'Enterprise SaaS Annual',
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     };
 
-    db.saveCustomer(customer, 'TEST');
-    db.savePayment(payment, 'TEST');
+    store.saveCustomer(customer);
+    store.savePayment(payment);
 
-    const recoveryCase = orchestrateRecoveryCase(payment, customer, db.getPolicy('TEST'));
+    const recoveryCase = orchestrateRecoveryCase(payment, customer, store.getPolicy());
     recoveryCase.isDemoCase = true;
-    db.saveCase(recoveryCase, 'TEST');
+    store.saveCase(recoveryCase);
 
-    db.addAuditLog(
+    store.addAuditLog(
       createAuditLog(
         'TEST_EVENT_GENERATED',
         'PAYMENT',
         payment.id,
-        `Generated Test Mode failure event for ${customer.name} (₹${amount}, ${failureReason}). Triage case created.`,
+        `Generated Test Mode failure event for ${customer.name} (₹${data.amount}, ${data.failureReason}). Triage case created.`,
         'SYSTEM'
-      ),
-      'TEST'
+      )
     );
 
-    return NextResponse.json({
-      success: true,
-      case: recoveryCase,
-    });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ success: true, case: recoveryCase });
+  } catch (err) {
+    return serverError(err);
   }
 }

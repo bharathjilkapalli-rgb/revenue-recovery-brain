@@ -1,4 +1,4 @@
-import { Payment, Customer, DiagnosisOutput, DiagnosisClassification } from '@/types';
+import { Payment, Customer, DiagnosisOutput } from '@/types';
 
 export function runDiagnosisAgent(payment: Payment, customer?: Customer): DiagnosisOutput {
   const reason = payment.failureReason;

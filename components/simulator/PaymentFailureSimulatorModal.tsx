@@ -4,16 +4,8 @@ import React, { useState } from 'react';
 import {
   X,
   Play,
-  Sparkles,
   Zap,
-  ShieldCheck,
-  CreditCard,
-  Building,
-  Smartphone,
-  CheckCircle2,
-  Clock,
   ArrowRight,
-  Info,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 import { TEST_SCENARIOS, TestScenario } from '@/lib/test/scenarios';
@@ -53,19 +45,24 @@ export function PaymentFailureSimulatorModal() {
   const handleRunSimulation = () => {
     setIsSimulating(true);
     setSimulatedCaseId(null);
+    window.setTimeout(() => void runSimulation(), 700);
+  };
 
-    setTimeout(() => {
-      const createdCase = simulateNewPaymentFailure({
+  const runSimulation = async () => {
+    try {
+      const createdCase = await simulateNewPaymentFailure({
         customerName: customName,
         amount: Number(customAmount),
         failureReason: customReason,
         paymentMethod: customMethod,
         segment: customSegment,
       });
-
-      setIsSimulating(false);
       setSimulatedCaseId(createdCase.id);
-    }, 700);
+    } catch {
+      setSimulatedCaseId(null);
+    } finally {
+      setIsSimulating(false);
+    }
   };
 
   return (

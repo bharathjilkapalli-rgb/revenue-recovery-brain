@@ -10,7 +10,6 @@ import { runPredictionAgent } from './predictionAgent';
 import { runCustomerContextAgent } from './customerContextAgent';
 import { runStrategyAgent } from './strategyAgent';
 import { runGuardrailAgent, DEFAULT_MERCHANT_POLICY } from './guardrailAgent';
-import { createAuditLog } from '@/lib/db/audit';
 
 export function orchestrateRecoveryCase(
   payment: Payment,

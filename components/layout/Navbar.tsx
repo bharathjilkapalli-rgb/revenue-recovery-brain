@@ -5,18 +5,11 @@ import {
   Search,
   Sparkles,
   Zap,
-  Bell,
-  Shield,
-  Layers,
-  ChevronDown,
   Play,
-  RotateCcw,
-  Smartphone,
   HelpCircle,
   FileText,
-  Radio,
   Link as LinkIcon,
-  CheckCircle2,
+  LogOut,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
@@ -33,6 +26,8 @@ export function Navbar() {
     openAuditModal,
     runGoldenDemoScenario,
     cases,
+    session,
+    signOut,
   } = useRecovery();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,7 +52,9 @@ export function Navbar() {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-white">Acme Technologies</span>
+              <span className="text-sm font-semibold text-white">
+                {session?.organizationName ?? 'Workspace'}
+              </span>
               {/* Interactive Mode Toggle */}
               <button
                 onClick={() => setEnvironment(environment === 'TEST' ? 'LIVE' : 'TEST')}
@@ -203,11 +200,21 @@ export function Navbar() {
 
         {/* Batch Auto-Recover Button */}
         <button
-          onClick={bulkExecuteHighProbability}
+          onClick={() => void bulkExecuteHighProbability().catch(() => {})}
           className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-razorpay-500 to-blue-600 hover:from-razorpay-600 hover:to-blue-700 text-white text-xs font-bold shadow-md shadow-blue-500/20 transition-all hover:scale-105"
         >
           <Zap className="w-3.5 h-3.5 fill-white" />
           <span>Auto-Recover Ready</span>
+        </button>
+
+        {/* Session */}
+        <button
+          onClick={() => void signOut()}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-700/70 text-slate-300 border border-slate-700 text-xs font-semibold transition-all"
+          title={`Signed in as ${session?.userEmail ?? 'unknown'} — click to sign out`}
+        >
+          <LogOut className="w-3.5 h-3.5 text-slate-400" />
+          <span className="hidden lg:inline">{session?.userName ?? 'Sign out'}</span>
         </button>
       </div>
     </header>

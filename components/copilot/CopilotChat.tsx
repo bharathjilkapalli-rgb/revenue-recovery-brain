@@ -7,14 +7,8 @@ import {
   Bot,
   User,
   Zap,
-  TrendingDown,
-  ShieldCheck,
-  CheckCircle2,
-  ArrowRight,
-  HelpCircle,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
-import { CopilotMessage } from '@/types';
 
 export function CopilotChat() {
   const { copilotMessages, addCopilotMessage, bulkExecuteHighProbability, metrics, environment } = useRecovery();
@@ -52,7 +46,7 @@ export function CopilotChat() {
       if (res.ok) {
         const data = await res.json();
         if (text.toLowerCase().includes('execute')) {
-          bulkExecuteHighProbability();
+          void bulkExecuteHighProbability().catch(() => {});
         }
 
         addCopilotMessage({
@@ -64,7 +58,7 @@ export function CopilotChat() {
       } else {
         throw new Error('Copilot response error');
       }
-    } catch (err) {
+    } catch {
       addCopilotMessage({
         sender: 'ai',
         text: `Based on the database records in ${environment} Mode, we currently track **₹${metrics.revenueAtRisk.toLocaleString('en-IN')} in revenue at risk** with **₹${metrics.predictedRecoverable.toLocaleString('en-IN')} recoverable**.`,

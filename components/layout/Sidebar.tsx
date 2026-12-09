@@ -10,9 +10,7 @@ import {
   Cpu,
   ShieldCheck,
   TrendingUp,
-  Sparkles,
   Zap,
-  CheckCircle2,
 } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 

@@ -1,15 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db/store';
+import { getAuth, hasAtLeast, unauthorized, forbidden } from '@/lib/auth/guard';
+import { getStore } from '@/lib/db/store';
 import { createAuditLog } from '@/lib/db/audit';
+import { readEnvironment, serverError } from '@/lib/api/validation';
 
+/**
+ * Human sign-off for a case that exceeded the high-value ceiling.
+ * Requires the admin role — this is the control the guardrail engine points at.
+ */
 export async function POST(
   req: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
-    const caseId = params.id;
-    const targetCase = db.getCaseById(caseId);
+    const auth = await getAuth(req);
+    if (!auth) return unauthorized();
+    if (!hasAtLeast(auth, 'admin')) {
+      return forbidden('Only owners and admins can approve high-value cases.');
+    }
 
+    const environment = readEnvironment(req);
+    const store = getStore(auth.organizationId, environment);
+
+    const targetCase = store.getCaseById(params.id);
     if (!targetCase) {
       return NextResponse.json({ error: 'Case not found' }, { status: 404 });
     }
@@ -23,15 +36,16 @@ export async function POST(
     targetCase.status = 'RECOVERY_READY';
     targetCase.updatedAt = new Date().toISOString();
 
-    db.saveCase(targetCase);
+    store.saveCase(targetCase);
 
-    db.addAuditLog(
+    store.addAuditLog(
       createAuditLog(
         'CASE_APPROVED_MANUALLY',
         'RECOVERY_CASE',
-        caseId,
-        `Merchant Admin granted approval for high-value case ${caseId} (${targetCase.customer.name}, ₹${targetCase.payment.amount}).`,
-        'MERCHANT_USER'
+        targetCase.id,
+        `Merchant Admin granted approval for high-value case ${targetCase.id} (${targetCase.customer.name}, ₹${targetCase.payment.amount}).`,
+        'MERCHANT_USER',
+        auth.userId
       )
     );
 
@@ -39,7 +53,7 @@ export async function POST(
       success: true,
       case: targetCase,
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return serverError(err);
   }
 }

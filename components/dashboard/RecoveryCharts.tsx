@@ -108,7 +108,7 @@ export function RecoveryCharts() {
                   borderRadius: '12px',
                   fontSize: '12px',
                 }}
-                formatter={(val: any) => [`₹${Number(val).toLocaleString('en-IN')}`, '']}
+                formatter={(val) => [`₹${Number(val).toLocaleString('en-IN')}`, '']}
               />
               <Area
                 type="monotone"

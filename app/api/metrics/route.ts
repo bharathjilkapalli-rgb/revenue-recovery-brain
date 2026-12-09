@@ -1,27 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { db } from '@/lib/db/store';
-import { AppEnvironment } from '@/types';
+import { getAuth, unauthorized } from '@/lib/auth/guard';
+import { getStore } from '@/lib/db/store';
+import { readEnvironment, serverError } from '@/lib/api/validation';
 
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const env = (searchParams.get('env') || db.getEnvironment()).toUpperCase() as AppEnvironment;
+    const auth = await getAuth(req);
+    if (!auth) return unauthorized();
 
-    const metrics = db.getMetrics(env);
-    const explainability = {
-      revenueAtRisk: db.getMetricExplainability('revenueAtRisk', env),
-      predictedRecoverable: db.getMetricExplainability('predictedRecoverable', env),
-      recoveryRate: db.getMetricExplainability('recoveryRate', env),
-      aiImpactRate: db.getMetricExplainability('aiImpactRate', env),
-    };
+    const environment = readEnvironment(req);
+    const store = getStore(auth.organizationId, environment);
 
     return NextResponse.json({
-      environment: env,
-      metrics,
-      explainability,
+      environment,
+      metrics: store.getMetrics(),
+      explainability: {
+        revenueAtRisk: store.getMetricExplainability('revenueAtRisk'),
+        predictedRecoverable: store.getMetricExplainability('predictedRecoverable'),
+        recoveryRate: store.getMetricExplainability('recoveryRate'),
+        aiImpactRate: store.getMetricExplainability('aiImpactRate'),
+      },
       timestamp: new Date().toISOString(),
     });
-  } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+  } catch (err) {
+    return serverError(err);
   }
 }

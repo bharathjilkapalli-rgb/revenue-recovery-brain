@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import confetti from 'canvas-confetti';
-import { CheckCircle, Sparkles, ArrowRight, Zap, ShieldCheck, X } from 'lucide-react';
+import { CheckCircle, Sparkles, Zap, X } from 'lucide-react';
 import { useRecovery } from '@/lib/store/recoveryContext';
 
 export function RecoverySuccessModal() {

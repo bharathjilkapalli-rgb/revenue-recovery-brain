@@ -1,181 +1,733 @@
+import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
+import * as schema from './schema';
+import { getDatabase, type AppDatabase } from './client';
+import { bootstrapOnce } from './bootstrap';
 import {
   AppEnvironment,
-  Merchant,
-  Customer,
-  Payment,
-  Subscription,
-  RecoveryCase,
-  RecoveryActionRecord,
-  AgentDecisionRecord,
-  MerchantPolicy,
-  StrategyOutcomeRecord,
-  WebhookEventRecord,
   AuditLogRecord,
-  StrategyPerformanceStat,
+  Customer,
+  CustomerSegment,
+  FailureReason,
+  Merchant,
+  MerchantPolicy,
   MetricExplainability,
+  Payment,
+  PaymentMethod,
+  RecoveryAction,
+  RecoveryCase,
+  StrategyOutcomeRecord,
+  StrategyPerformanceStat,
+  WebhookEventRecord,
 } from '@/types';
-import {
-  INITIAL_TEST_POLICY,
-  INITIAL_TEST_CUSTOMERS,
-  INITIAL_TEST_PAYMENTS,
-  generateTestModeCases,
-} from '@/lib/test/demoData';
-import { createAuditLog } from './audit';
 
-interface DataStoreState {
-  environment: AppEnvironment;
-  merchants: Merchant[];
-  customers: Customer[];
-  payments: Payment[];
-  subscriptions: Subscription[];
-  recoveryCases: RecoveryCase[];
-  recoveryActions: RecoveryActionRecord[];
-  agentDecisions: AgentDecisionRecord[];
-  merchantPolicy: MerchantPolicy;
-  strategyOutcomes: StrategyOutcomeRecord[];
-  webhookEvents: WebhookEventRecord[];
-  auditLogs: AuditLogRecord[];
-  lastCalculatedAt: string;
+declare global {
+  // Tracks transaction nesting depth across the single synchronous connection.
+  // eslint-disable-next-line no-var
+  var __rrbTxDepth: number | undefined;
 }
 
-// In-Memory Persistent Store Provider (Singleton across API routes and client hydration)
-class RevenueRecoveryDB {
-  private static instance: RevenueRecoveryDB;
+/**
+ * Repository layer.
+ *
+ * Every method is scoped to a single (organization, environment) pair, which is
+ * what makes this multi-tenant: a request can never read or write another
+ * organisation's rows because the scope is bound at construction time.
+ *
+ * better-sqlite3 is a synchronous driver, so these methods are synchronous.
+ * That also lets callers wrap several operations in one ACID transaction via
+ * `runInTransaction` — important for webhook idempotency.
+ */
 
-  private testState: DataStoreState;
-  private liveState: DataStoreState;
-  private currentEnvironment: AppEnvironment = 'TEST';
+type CaseRow = typeof schema.recoveryCases.$inferSelect;
+type PaymentRow = typeof schema.payments.$inferSelect;
+type CustomerRow = typeof schema.customers.$inferSelect;
+type PolicyRow = typeof schema.merchantPolicies.$inferSelect;
 
-  private constructor() {
-    // Initial Test State populated with deterministic sandbox data
-    const initialTestCases = generateTestModeCases();
-    this.testState = {
-      environment: 'TEST',
-      merchants: [
-        {
-          id: 'merch_test_1',
-          name: 'Acme Technologies India (Test Store)',
-          environment: 'TEST',
-          connectionStatus: 'TEST_ONLY',
-          webhookConfigured: true,
-          lastWebhookReceivedAt: new Date().toISOString(),
-          createdAt: '2025-01-01T00:00:00Z',
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-      customers: [...INITIAL_TEST_CUSTOMERS],
-      payments: [...INITIAL_TEST_PAYMENTS],
-      subscriptions: [],
-      recoveryCases: initialTestCases,
-      recoveryActions: [],
-      agentDecisions: [],
-      merchantPolicy: { ...INITIAL_TEST_POLICY },
-      strategyOutcomes: [
-        {
-          id: 'out_test_1',
-          recoveryCaseId: 'case_test_hist_1',
-          strategy: 'SEND_PAYMENT_LINK',
-          customerSegment: 'Loyal Customer',
-          failureType: 'Insufficient Funds',
-          result: 'SUCCESS',
-          recoveredAmount: 4999,
-          recoveryTimeSeconds: 134,
-          createdAt: new Date(Date.now() - 86400000).toISOString(),
-        },
-        {
-          id: 'out_test_2',
-          recoveryCaseId: 'case_test_hist_2',
-          strategy: 'SUGGEST_ALTERNATE_PAYMENT_METHOD',
-          customerSegment: 'High-Value Customer',
-          failureType: 'Card Expired',
-          result: 'SUCCESS',
-          recoveredAmount: 12999,
-          recoveryTimeSeconds: 240,
-          createdAt: new Date(Date.now() - 86400000 * 2).toISOString(),
-        },
-      ],
-      webhookEvents: [],
-      auditLogs: [
-        createAuditLog('SYSTEM_INITIALIZED', 'POLICY', 'merch_test_1', 'Test Mode Sandbox Initialized with 6 seed scenarios.', 'SYSTEM'),
-      ],
-      lastCalculatedAt: new Date().toISOString(),
-    };
+// ---------------------------------------------------------------------------
+// Row → domain mappers
+// ---------------------------------------------------------------------------
 
-    // Live State starts completely clean with 0 fake payments
-    this.liveState = {
-      environment: 'LIVE',
-      merchants: [
-        {
-          id: 'merch_live_1',
-          name: 'Connected Merchant Account',
-          environment: 'LIVE',
-          connectionStatus: process.env.RAZORPAY_KEY_ID ? 'CONNECTED' : 'DISCONNECTED',
-          webhookConfigured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET),
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        },
-      ],
-      customers: [],
-      payments: [],
-      subscriptions: [],
-      recoveryCases: [],
-      recoveryActions: [],
-      agentDecisions: [],
-      merchantPolicy: { ...INITIAL_TEST_POLICY },
-      strategyOutcomes: [],
-      webhookEvents: [],
-      auditLogs: [
-        createAuditLog('LIVE_ENVIRONMENT_READY', 'MERCHANT', 'merch_live_1', 'Live Mode data pipeline listening for Razorpay webhook events.', 'SYSTEM'),
-      ],
-      lastCalculatedAt: new Date().toISOString(),
-    };
+function toCustomer(row: CustomerRow): Customer {
+  return {
+    id: row.id,
+    externalCustomerId: row.externalCustomerId,
+    name: row.name,
+    email: row.email,
+    phone: row.phone,
+    lifetimeValue: row.lifetimeValue,
+    subscriptionAgeMonths: row.subscriptionAgeMonths,
+    preferredPaymentMethod: row.preferredPaymentMethod as PaymentMethod,
+    preferredPaymentWindow: row.preferredPaymentWindow,
+    churnScore: row.churnScore,
+    customerSegment: row.customerSegment as CustomerSegment,
+    successRate: row.successRate,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toPayment(row: PaymentRow): Payment {
+  return {
+    id: row.id,
+    externalPaymentId: row.externalPaymentId,
+    externalOrderId: row.externalOrderId ?? undefined,
+    customerId: row.customerId,
+    customerName: row.customerName,
+    amount: row.amount,
+    currency: row.currency,
+    status: row.status,
+    method: row.method as PaymentMethod,
+    failureReason: row.failureReason as FailureReason,
+    failureCode: row.failureCode ?? undefined,
+    retryCount: row.retryCount,
+    subscriptionId: row.subscriptionId ?? undefined,
+    planName: row.planName ?? undefined,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function toPolicy(row: PolicyRow): MerchantPolicy {
+  return {
+    id: row.id,
+    maximumRetryAttempts: row.maximumRetryAttempts,
+    maximumContactAttempts: row.maximumContactAttempts,
+    automaticRecoveryLimit: row.automaticRecoveryLimit,
+    highValueApprovalThreshold: row.highValueApprovalThreshold,
+    allowPlanDowngrades: row.allowPlanDowngrades,
+    allowedActions: row.allowedActions,
+    blockedActions: row.blockedActions,
+    requireApprovalForHighRisk: row.requireApprovalForHighRisk,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function condition(...conds: (SQL | undefined)[]): SQL | undefined {
+  return and(...conds);
+}
+
+// ---------------------------------------------------------------------------
+// Store
+// ---------------------------------------------------------------------------
+
+export class RecoveryStore {
+  constructor(
+    private readonly organizationId: string,
+    private readonly environment: AppEnvironment
+  ) {}
+
+  private get db(): AppDatabase {
+    const db = getDatabase();
+    bootstrapOnce(db);
+    return db;
   }
 
-  public static getInstance(): RevenueRecoveryDB {
-    if (!RevenueRecoveryDB.instance) {
-      RevenueRecoveryDB.instance = new RevenueRecoveryDB();
+  private get orgEnv() {
+    return condition(
+      eq(schema.recoveryCases.organizationId, this.organizationId),
+      eq(schema.recoveryCases.environment, this.environment)
+    );
+  }
+
+  /**
+   * Runs `fn` inside a single SQLite transaction (rollback on throw).
+   *
+   * Re-entrant: nested calls join the outer transaction instead of opening a
+   * second one, so `saveCase` can be used standalone or as part of a larger
+   * atomic unit (webhook ingestion) without savepoint support assumptions.
+   */
+  runInTransaction<T>(fn: (store: RecoveryStore) => T): T {
+    const depth = (globalThis.__rrbTxDepth ?? 0) as number;
+    if (depth > 0) {
+      return fn(this);
     }
-    return RevenueRecoveryDB.instance;
+
+    globalThis.__rrbTxDepth = depth + 1;
+    try {
+      return this.db.transaction(() => fn(this));
+    } finally {
+      globalThis.__rrbTxDepth = depth;
+    }
   }
 
-  public getEnvironment(): AppEnvironment {
-    return this.currentEnvironment;
+  // -------------------------------------------------------------------------
+  // Merchant
+  // -------------------------------------------------------------------------
+
+  getMerchant(): Merchant | null {
+    const row = this.db
+      .select()
+      .from(schema.merchants)
+      .where(
+        condition(
+          eq(schema.merchants.organizationId, this.organizationId),
+          eq(schema.merchants.environment, this.environment)
+        )
+      )
+      .limit(1)
+      .all()[0];
+
+    if (!row) return null;
+    return {
+      id: row.id,
+      name: row.name,
+      razorpayKeyId: row.razorpayKeyId ?? undefined,
+      environment: row.environment,
+      connectionStatus: row.connectionStatus,
+      webhookConfigured: row.webhookConfigured,
+      lastWebhookReceivedAt: row.lastWebhookReceivedAt ?? undefined,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
   }
 
-  public setEnvironment(env: AppEnvironment): void {
-    this.currentEnvironment = env;
+  touchWebhookReceived(): void {
+    this.db
+      .update(schema.merchants)
+      .set({
+        webhookConfigured: true,
+        lastWebhookReceivedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      })
+      .where(
+        condition(
+          eq(schema.merchants.organizationId, this.organizationId),
+          eq(schema.merchants.environment, this.environment)
+        )
+      )
+      .run();
   }
 
-  private getState(env?: AppEnvironment): DataStoreState {
-    const target = env || this.currentEnvironment;
-    return target === 'LIVE' ? this.liveState : this.testState;
+  // -------------------------------------------------------------------------
+  // Customers & payments
+  // -------------------------------------------------------------------------
+
+  getCustomers(): Customer[] {
+    return this.db
+      .select()
+      .from(schema.customers)
+      .where(
+        condition(
+          eq(schema.customers.organizationId, this.organizationId),
+          eq(schema.customers.environment, this.environment)
+        )
+      )
+      .all()
+      .map(toCustomer);
   }
 
-  // -------------------------------------------------------------
-  // DYNAMIC FINANCIAL METRIC CALCULATIONS
-  // -------------------------------------------------------------
-  public getMetrics(env?: AppEnvironment) {
-    const state = this.getState(env);
-    const isDemo = state.environment === 'TEST';
+  saveCustomer(customer: Customer): void {
+    const scope = condition(
+      eq(schema.customers.organizationId, this.organizationId),
+      eq(schema.customers.environment, this.environment),
+      eq(schema.customers.id, customer.id)
+    );
 
-    const activeCases = state.recoveryCases.filter(c => c.status !== 'RECOVERED' && c.status !== 'NON_RECOVERABLE');
-    const recoveredCases = state.recoveryCases.filter(c => c.status === 'RECOVERED');
+    const fields = {
+      externalCustomerId: customer.externalCustomerId,
+      name: customer.name,
+      email: customer.email,
+      phone: customer.phone,
+      lifetimeValue: customer.lifetimeValue,
+      subscriptionAgeMonths: customer.subscriptionAgeMonths,
+      preferredPaymentMethod: customer.preferredPaymentMethod,
+      preferredPaymentWindow: customer.preferredPaymentWindow,
+      churnScore: customer.churnScore,
+      customerSegment: customer.customerSegment,
+      successRate: customer.successRate,
+      createdAt: customer.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
 
-    // Revenue at Risk = SUM(amount) for active failed cases
-    const revenueAtRisk = activeCases.reduce((acc, c) => acc + c.payment.amount, 0);
+    const existing = this.db
+      .select({ id: schema.customers.id })
+      .from(schema.customers)
+      .where(scope)
+      .limit(1)
+      .all()[0];
 
-    // AI-Predicted Recoverable = SUM(expectedRecoveryValue) for active cases
-    const predictedRecoverable = activeCases.reduce((acc, c) => acc + (c.prediction.expectedRecoveryValue || 0), 0);
+    if (existing) {
+      this.db.update(schema.customers).set(fields).where(scope).run();
+    } else {
+      this.db
+        .insert(schema.customers)
+        .values({
+          id: customer.id,
+          organizationId: this.organizationId,
+          environment: this.environment,
+          ...fields,
+        })
+        .run();
+    }
+  }
 
-    // Actual Recovered Total = SUM(actualRecoveredAmount || payment.amount)
-    const recoveredRevenue = recoveredCases.reduce((acc, c) => acc + (c.actualRecoveredAmount || c.payment.amount), 0);
+  getPayments(): Payment[] {
+    return this.db
+      .select()
+      .from(schema.payments)
+      .where(
+        condition(
+          eq(schema.payments.organizationId, this.organizationId),
+          eq(schema.payments.environment, this.environment)
+        )
+      )
+      .all()
+      .map(toPayment);
+  }
 
-    // Recovery Rate
+  savePayment(payment: Payment): void {
+    const scope = condition(
+      eq(schema.payments.organizationId, this.organizationId),
+      eq(schema.payments.environment, this.environment),
+      eq(schema.payments.id, payment.id)
+    );
+
+    const fields = {
+      externalPaymentId: payment.externalPaymentId,
+      externalOrderId: payment.externalOrderId ?? null,
+      customerId: payment.customerId,
+      customerName: payment.customerName,
+      amount: payment.amount,
+      currency: payment.currency,
+      status: payment.status,
+      method: payment.method,
+      failureReason: payment.failureReason,
+      failureCode: payment.failureCode ?? null,
+      retryCount: payment.retryCount,
+      subscriptionId: payment.subscriptionId ?? null,
+      planName: payment.planName ?? null,
+      createdAt: payment.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existing = this.db
+      .select({ id: schema.payments.id })
+      .from(schema.payments)
+      .where(scope)
+      .limit(1)
+      .all()[0];
+
+    if (existing) {
+      this.db.update(schema.payments).set(fields).where(scope).run();
+    } else {
+      this.db
+        .insert(schema.payments)
+        .values({
+          id: payment.id,
+          organizationId: this.organizationId,
+          environment: this.environment,
+          ...fields,
+        })
+        .run();
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Recovery cases
+  // -------------------------------------------------------------------------
+
+  getCases(status?: RecoveryCase['status']): RecoveryCase[] {
+    const rows = this.db
+      .select()
+      .from(schema.recoveryCases)
+      .where(
+        condition(
+          eq(schema.recoveryCases.organizationId, this.organizationId),
+          eq(schema.recoveryCases.environment, this.environment),
+          status ? eq(schema.recoveryCases.status, status) : undefined
+        )
+      )
+      .all();
+
+    return this.hydrate(rows);
+  }
+
+  getCaseById(id: string): RecoveryCase | null {
+    const row = this.db
+      .select()
+      .from(schema.recoveryCases)
+      .where(
+        condition(
+          eq(schema.recoveryCases.organizationId, this.organizationId),
+          eq(schema.recoveryCases.environment, this.environment),
+          or(
+            eq(schema.recoveryCases.id, id),
+            eq(schema.recoveryCases.paymentId, id)
+          )
+        )
+      )
+      .limit(1)
+      .all()[0];
+
+    if (!row) return null;
+    return this.hydrate([row])[0] ?? null;
+  }
+
+  /**
+   * Upserts the case together with its payment and customer, so the embedded
+   * aggregate stays consistent with the relational rows it references.
+   */
+  saveCase(caseObj: RecoveryCase): void {
+    this.runInTransaction((store) => {
+      store.saveCustomer(caseObj.customer);
+      store.savePayment(caseObj.payment);
+
+      const scope = condition(
+        eq(schema.recoveryCases.organizationId, this.organizationId),
+        eq(schema.recoveryCases.environment, this.environment),
+        eq(schema.recoveryCases.id, caseObj.id)
+      );
+
+      const fields = {
+        status: caseObj.status,
+        diagnosis: caseObj.diagnosis,
+        prediction: caseObj.prediction,
+        customerContext: caseObj.customerContext,
+        strategy: caseObj.strategy,
+        guardrail: caseObj.guardrail,
+        execution: caseObj.execution ?? null,
+        recoveryProbability: caseObj.prediction.recoveryProbability,
+        expectedRecoveryValue: caseObj.prediction.expectedRecoveryValue,
+        actualRecoveredAmount: caseObj.actualRecoveredAmount ?? null,
+        isDemoCase: caseObj.isDemoCase ?? false,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const existing = this.db
+        .select({ id: schema.recoveryCases.id })
+        .from(schema.recoveryCases)
+        .where(scope)
+        .limit(1)
+        .all()[0];
+
+      if (existing) {
+        this.db.update(schema.recoveryCases).set(fields).where(scope).run();
+      } else {
+        this.db
+          .insert(schema.recoveryCases)
+          .values({
+            id: caseObj.id,
+            organizationId: this.organizationId,
+            environment: this.environment,
+            paymentId: caseObj.payment.id,
+            customerId: caseObj.customer.id,
+            createdAt: caseObj.createdAt,
+            ...fields,
+          })
+          .run();
+      }
+    });
+  }
+
+  /** Left-joins the payment and customer documents onto each case row. */
+  private hydrate(rows: CaseRow[]): RecoveryCase[] {
+    if (rows.length === 0) return [];
+
+    const paymentIds = [...new Set(rows.map((r) => r.paymentId))];
+    const customerIds = [...new Set(rows.map((r) => r.customerId))];
+
+    const paymentRows = this.db
+      .select()
+      .from(schema.payments)
+      .where(
+        condition(
+          eq(schema.payments.organizationId, this.organizationId),
+          inArray(schema.payments.id, paymentIds)
+        )
+      )
+      .all();
+
+    const customerRows = this.db
+      .select()
+      .from(schema.customers)
+      .where(
+        condition(
+          eq(schema.customers.organizationId, this.organizationId),
+          inArray(schema.customers.id, customerIds)
+        )
+      )
+      .all();
+
+    const paymentById = new Map(paymentRows.map((p) => [p.id, p]));
+    const customerById = new Map(customerRows.map((c) => [c.id, c]));
+
+    const hydrated: RecoveryCase[] = [];
+    for (const row of rows) {
+      const payment = paymentById.get(row.paymentId);
+      const customer = customerById.get(row.customerId);
+      if (!payment || !customer) {
+        // Integrity invariant: cases are always written with their payment and
+        // customer. Skip rather than serve a half-built aggregate to the UI.
+        console.warn(`[store] skipping case ${row.id}: missing payment/customer rows`);
+        continue;
+      }
+      hydrated.push({
+        id: row.id,
+        paymentId: row.paymentId,
+        customerId: row.customerId,
+        payment: toPayment(payment),
+        customer: toCustomer(customer),
+        diagnosis: row.diagnosis,
+        prediction: row.prediction,
+        customerContext: row.customerContext,
+        strategy: row.strategy,
+        guardrail: row.guardrail,
+        execution: row.execution ?? undefined,
+        status: row.status,
+        actualRecoveredAmount: row.actualRecoveredAmount ?? undefined,
+        isDemoCase: row.isDemoCase,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+      });
+    }
+    return hydrated;
+  }
+
+  // -------------------------------------------------------------------------
+  // Merchant policy
+  // -------------------------------------------------------------------------
+
+  getPolicy(): MerchantPolicy {
+    const row = this.db
+      .select()
+      .from(schema.merchantPolicies)
+      .where(
+        condition(
+          eq(schema.merchantPolicies.organizationId, this.organizationId),
+          eq(schema.merchantPolicies.environment, this.environment)
+        )
+      )
+      .limit(1)
+      .all()[0];
+
+    if (!row) {
+      // A new organisation has no policy row yet — fall back to safe defaults.
+      const fallback = this.defaultPolicy();
+      this.savePolicy(fallback);
+      return fallback;
+    }
+    return toPolicy(row);
+  }
+
+  updatePolicy(patch: Partial<MerchantPolicy>): MerchantPolicy {
+    const current = this.getPolicy();
+    const next: MerchantPolicy = {
+      ...current,
+      ...patch,
+      id: current.id,
+      updatedAt: new Date().toISOString(),
+    };
+    this.savePolicy(next);
+    return next;
+  }
+
+  private savePolicy(policy: MerchantPolicy): void {
+    const values = {
+      maximumRetryAttempts: policy.maximumRetryAttempts,
+      maximumContactAttempts: policy.maximumContactAttempts,
+      automaticRecoveryLimit: policy.automaticRecoveryLimit,
+      highValueApprovalThreshold: policy.highValueApprovalThreshold,
+      allowPlanDowngrades: policy.allowPlanDowngrades,
+      allowedActions: policy.allowedActions,
+      blockedActions: policy.blockedActions,
+      requireApprovalForHighRisk: policy.requireApprovalForHighRisk,
+      updatedAt: policy.updatedAt,
+    };
+
+    const scope = condition(
+      eq(schema.merchantPolicies.organizationId, this.organizationId),
+      eq(schema.merchantPolicies.environment, this.environment)
+    );
+
+    const existing = this.db
+      .select({ id: schema.merchantPolicies.id })
+      .from(schema.merchantPolicies)
+      .where(scope)
+      .limit(1)
+      .all()[0];
+
+    if (existing) {
+      this.db.update(schema.merchantPolicies).set(values).where(scope).run();
+    } else {
+      this.db
+        .insert(schema.merchantPolicies)
+        .values({
+          id: `pol_${this.organizationId}_${this.environment}`.toLowerCase(),
+          organizationId: this.organizationId,
+          environment: this.environment,
+          ...values,
+        })
+        .run();
+    }
+  }
+
+  private defaultPolicy(): MerchantPolicy {
+    return {
+      maximumRetryAttempts: 3,
+      maximumContactAttempts: 3,
+      automaticRecoveryLimit: 50000,
+      highValueApprovalThreshold: 45000,
+      allowPlanDowngrades: true,
+      allowedActions: [
+        'SEND_PAYMENT_LINK',
+        'SMART_RETRY_NOW',
+        'RETRY_AT_OPTIMAL_TIME',
+        'SUGGEST_ALTERNATE_PAYMENT_METHOD',
+        'SEND_PERSONALIZED_REMINDER',
+        'OFFER_PLAN_DOWNGRADE',
+        'ESCALATE_TO_HUMAN',
+      ],
+      blockedActions: [],
+      requireApprovalForHighRisk: true,
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Strategy outcomes (learning loop)
+  // -------------------------------------------------------------------------
+
+  recordStrategyOutcome(outcome: StrategyOutcomeRecord): void {
+    this.db
+      .insert(schema.strategyOutcomes)
+      .values({
+        id: outcome.id,
+        organizationId: this.organizationId,
+        environment: this.environment,
+        recoveryCaseId: outcome.recoveryCaseId,
+        strategy: outcome.strategy,
+        customerSegment: outcome.customerSegment,
+        failureType: outcome.failureType,
+        result: outcome.result,
+        recoveredAmount: outcome.recoveredAmount,
+        recoveryTimeSeconds: outcome.recoveryTimeSeconds,
+        createdAt: outcome.createdAt,
+      })
+      .onConflictDoNothing()
+      .run();
+  }
+
+  getStrategyPerformance(): StrategyPerformanceStat[] {
+    const rows = this.db
+      .select({
+        strategy: schema.strategyOutcomes.strategy,
+        totalCases: sql<number>`count(*)`,
+        recoveredCount: sql<number>`coalesce(sum(case when ${schema.strategyOutcomes.result} = 'SUCCESS' then 1 else 0 end), 0)`,
+        revenueRecovered: sql<number>`coalesce(sum(case when ${schema.strategyOutcomes.result} = 'SUCCESS' then ${schema.strategyOutcomes.recoveredAmount} else 0 end), 0)`,
+        avgSeconds: sql<number>`coalesce(avg(${schema.strategyOutcomes.recoveryTimeSeconds}), 0)`,
+      })
+      .from(schema.strategyOutcomes)
+      .where(
+        condition(
+          eq(schema.strategyOutcomes.organizationId, this.organizationId),
+          eq(schema.strategyOutcomes.environment, this.environment)
+        )
+      )
+      .groupBy(schema.strategyOutcomes.strategy)
+      .all();
+
+    const byStrategy = new Map(rows.map((r) => [r.strategy, r]));
+
+    return STRATEGY_ORDER.map((strategy) => {
+      const match = byStrategy.get(strategy);
+      const totalCases = match?.totalCases ?? 0;
+      const recoveredCount = match?.recoveredCount ?? 0;
+      const totalRevenueRecovered = match?.revenueRecovered ?? 0;
+      const successRate = totalCases > 0 ? Math.round((recoveredCount / totalCases) * 100) / 100 : 0;
+      const avgTime =
+        totalCases > 0 ? Math.round((match?.avgSeconds ?? 0) / (totalCases * 60)) : 0;
+
+      return {
+        strategy,
+        label: STRATEGY_LABELS[strategy] || strategy,
+        successRate,
+        totalCases,
+        recoveredCount,
+        totalRevenueRecovered,
+        averageRecoveryTimeMinutes: avgTime || (strategy === 'SMART_RETRY_NOW' ? 2 : 18),
+        historicalConfidence:
+          totalCases > 0 ? Math.min(0.98, 0.75 + totalCases * 0.02) : 0.7,
+        isRealData: totalCases > 0,
+      } satisfies StrategyPerformanceStat;
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Metrics — aggregated in SQL so dashboards stay O(1) in hydration cost
+  // -------------------------------------------------------------------------
+
+  getMetrics() {
+    const isDemoData = this.environment === 'TEST';
+
+    // `status` is ambiguous with payments.status after the join, so every
+    // reference is fully qualified. The NOT-IN literals are compile-time
+    // constants, never user input.
+    const ACTIVE = sql`not in ('RECOVERED', 'NON_RECOVERABLE')`;
+
+    const [agg] = this.db
+      .select({
+        revenueAtRisk: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} then coalesce(${schema.payments.amount}, 0) else 0 end), 0)`,
+        predictedRecoverable: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} then ${schema.recoveryCases.expectedRecoveryValue} else 0 end), 0)`,
+        recoveredRevenue: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} = 'RECOVERED' then coalesce(${schema.recoveryCases.actualRecoveredAmount}, coalesce(${schema.payments.amount}, 0)) else 0 end), 0)`,
+        activeCaseCount: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} then 1 else 0 end), 0)`,
+        executedCount: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} = 'RECOVERED' then 1 else 0 end), 0)`,
+        investigatedCount: sql<number>`count(${schema.recoveryCases.id})`,
+        recoverableCount: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} and json_extract(${schema.recoveryCases.diagnosis}, '$.classification') = 'RECOVERABLE' then 1 else 0 end), 0)`,
+      })
+      .from(schema.recoveryCases)
+      .leftJoin(
+        schema.payments,
+        and(
+          eq(schema.payments.id, schema.recoveryCases.paymentId),
+          eq(schema.payments.organizationId, schema.recoveryCases.organizationId),
+          eq(schema.payments.environment, schema.recoveryCases.environment)
+        )
+      )
+      .where(
+        condition(
+          eq(schema.recoveryCases.organizationId, this.organizationId),
+          eq(schema.recoveryCases.environment, this.environment)
+        )
+      )
+      .all();
+
+    const [paymentCount] = this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(schema.payments)
+      .where(
+        condition(
+          eq(schema.payments.organizationId, this.organizationId),
+          eq(schema.payments.environment, this.environment)
+        )
+      )
+      .all();
+
+    const [outcomeCount] = this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(schema.strategyOutcomes)
+      .where(
+        condition(
+          eq(schema.strategyOutcomes.organizationId, this.organizationId),
+          eq(schema.strategyOutcomes.environment, this.environment)
+        )
+      )
+      .all();
+
+    const revenueAtRisk = Number(agg?.revenueAtRisk ?? 0);
+    const predictedRecoverable = Number(agg?.predictedRecoverable ?? 0);
+    const recoveredRevenue = Number(agg?.recoveredRevenue ?? 0);
+    const activeCaseCount = Number(agg?.activeCaseCount ?? 0);
+    const executedCount = Number(agg?.executedCount ?? 0);
+    const investigatedCount = Number(agg?.investigatedCount ?? 0);
+    const recoverableCount = Number(agg?.recoverableCount ?? 0);
+    const totalFailedCount = Number(paymentCount?.n ?? 0);
+
     const totalEligible = revenueAtRisk + recoveredRevenue;
     const recoveryRate = totalEligible > 0 ? Math.round((recoveredRevenue / totalEligible) * 100) : 0;
 
-    // AI Performance Uplift: compare against non-agent baseline (52%) if historical outcomes exist
-    const hasEnoughData = state.strategyOutcomes.length >= 5;
+    // Baseline for "generic retry" comparison. TODO(P1): replace the constant
+    // with a measured control cohort so the uplift claim is defensible.
+    const hasEnoughData = Number(outcomeCount?.n ?? 0) >= 5;
     const aiImpactRate = hasEnoughData ? Math.max(0, recoveryRate - 52) : null;
 
     return {
@@ -185,20 +737,22 @@ class RevenueRecoveryDB {
       recoveryRate,
       aiImpactRate,
       hasEnoughData,
-      totalFailedCount: state.payments.length,
-      investigatedCount: state.recoveryCases.length,
-      recoverableCount: activeCases.filter(c => c.diagnosis.classification === 'RECOVERABLE').length,
-      executedCount: recoveredCases.length,
-      activeCaseCount: activeCases.length,
+      totalFailedCount,
+      investigatedCount,
+      recoverableCount,
+      executedCount,
+      activeCaseCount,
       lastCalculatedAt: new Date().toISOString(),
-      isDemoData: isDemo,
+      isDemoData,
     };
   }
 
-  public getMetricExplainability(metricKey: MetricExplainability['metricKey'], env?: AppEnvironment): MetricExplainability {
-    const state = this.getState(env);
-    const metrics = this.getMetrics(env);
-    const isDemo = state.environment === 'TEST';
+  getMetricExplainability(
+    metricKey: MetricExplainability['metricKey']
+  ): MetricExplainability {
+    const metrics = this.getMetrics();
+    const isDemoData = this.environment === 'TEST';
+    const lastCalculatedAt = metrics.lastCalculatedAt;
 
     switch (metricKey) {
       case 'revenueAtRisk':
@@ -206,14 +760,15 @@ class RevenueRecoveryDB {
           metricKey,
           label: 'Revenue at Risk',
           currentValueFormatted: `₹${metrics.revenueAtRisk.toLocaleString('en-IN')}`,
-          formula: 'SUM(payment.amount) for all active, unrecovered payment failure cases in database',
+          formula:
+            'SUM(payment.amount) for all active, unrecovered payment failure cases in database',
           activeCaseCount: metrics.activeCaseCount,
-          totalCasesEvaluated: state.recoveryCases.length,
-          dataSourceDescription: isDemo
-            ? 'Derived from 6 active Test Mode sandbox payment failure records.'
+          totalCasesEvaluated: metrics.investigatedCount,
+          dataSourceDescription: isDemoData
+            ? `Derived from ${metrics.activeCaseCount} active Test Mode sandbox payment failure records.`
             : `Computed live from ${metrics.activeCaseCount} active Razorpay payment.failed webhook records.`,
-          lastCalculatedAt: metrics.lastCalculatedAt,
-          isDemoData: isDemo,
+          lastCalculatedAt,
+          isDemoData,
         };
 
       case 'predictedRecoverable':
@@ -221,12 +776,14 @@ class RevenueRecoveryDB {
           metricKey,
           label: 'AI-Predicted Recoverable',
           currentValueFormatted: `₹${metrics.predictedRecoverable.toLocaleString('en-IN')}`,
-          formula: 'SUM(payment.amount * predictionAgent.recoveryProbability) for active cases',
+          formula:
+            'SUM(payment.amount * predictionAgent.recoveryProbability) for active cases',
           activeCaseCount: metrics.activeCaseCount,
-          totalCasesEvaluated: state.recoveryCases.length,
-          dataSourceDescription: 'Calculated by Prediction Agent using customer LTV, failure code, preferred payment rail, and historical recovery weights.',
-          lastCalculatedAt: metrics.lastCalculatedAt,
-          isDemoData: isDemo,
+          totalCasesEvaluated: metrics.investigatedCount,
+          dataSourceDescription:
+            'Calculated by Prediction Agent using customer LTV, failure code, preferred payment rail, and historical recovery weights.',
+          lastCalculatedAt,
+          isDemoData,
         };
 
       case 'recoveryRate':
@@ -234,179 +791,160 @@ class RevenueRecoveryDB {
           metricKey,
           label: 'Current Recovery Rate',
           currentValueFormatted: `${metrics.recoveryRate}%`,
-          formula: '(Actual Recovered Amount / Total Eligible Failed Amount) * 100',
+          formula:
+            '(Actual Recovered Amount / Total Eligible Failed Amount) * 100',
           activeCaseCount: metrics.activeCaseCount,
-          totalCasesEvaluated: state.recoveryCases.length,
+          totalCasesEvaluated: metrics.investigatedCount,
           dataSourceDescription: `Calculated from ${metrics.executedCount} confirmed payment.captured settlements out of ${metrics.totalFailedCount} total transactions.`,
-          lastCalculatedAt: metrics.lastCalculatedAt,
-          isDemoData: isDemo,
+          lastCalculatedAt,
+          isDemoData,
         };
 
       case 'aiImpactRate':
         return {
           metricKey,
           label: 'AI Recovery Uplift vs Baseline',
-          currentValueFormatted: metrics.aiImpactRate !== null ? `+${metrics.aiImpactRate}%` : 'Baseline Unavailable',
-          formula: 'Active Recovery Rate (AI Multi-Agent) - Standard Generic Retry Baseline (52.0%)',
+          currentValueFormatted:
+            metrics.aiImpactRate !== null ? `+${metrics.aiImpactRate}%` : 'Baseline Unavailable',
+          formula:
+            'Active Recovery Rate (AI Multi-Agent) - Standard Generic Retry Baseline (52.0%)',
           activeCaseCount: metrics.activeCaseCount,
-          totalCasesEvaluated: state.strategyOutcomes.length,
+          totalCasesEvaluated: metrics.investigatedCount,
           dataSourceDescription: metrics.hasEnoughData
             ? 'Measured uplift derived from actual completed strategy outcomes in database.'
             : 'Requires at least 5 completed recovery outcomes to establish a statistically valid comparison baseline.',
-          lastCalculatedAt: metrics.lastCalculatedAt,
-          isDemoData: isDemo,
+          lastCalculatedAt,
+          isDemoData,
         };
     }
   }
 
-  // -------------------------------------------------------------
-  // WEBHOOK DEDUPLICATION & INGESTION
-  // -------------------------------------------------------------
-  public isEventProcessed(externalEventId: string, env?: AppEnvironment): boolean {
-    const state = this.getState(env);
-    return state.webhookEvents.some(
-      e => e.externalEventId === externalEventId && e.processingStatus === 'PROCESSED'
-    );
+  // -------------------------------------------------------------------------
+  // Webhooks — dedupe enforced by a UNIQUE index, not application memory
+  // -------------------------------------------------------------------------
+
+  /**
+   * Claims an inbound webhook event. Returns false when the event has already
+   * been recorded, which is how duplicate deliveries are rejected.
+   */
+  recordWebhookEvent(event: WebhookEventRecord): boolean {
+    const info = this.db
+      .insert(schema.webhookEvents)
+      .values({
+        id: event.id,
+        organizationId: this.organizationId,
+        environment: this.environment,
+        externalEventId: event.externalEventId,
+        eventType: event.eventType,
+        payload: event.payload,
+        signatureValid: event.signatureValid,
+        processingStatus: event.processingStatus,
+        receivedAt: event.receivedAt,
+        processedAt: event.processedAt ?? null,
+        error: event.error ?? null,
+      })
+      .onConflictDoNothing()
+      .run();
+
+    return info.changes > 0;
   }
 
-  public saveWebhookEvent(event: WebhookEventRecord, env?: AppEnvironment): void {
-    const state = this.getState(env);
-    state.webhookEvents.unshift(event);
-    if (state.merchants[0]) {
-      state.merchants[0].lastWebhookReceivedAt = new Date().toISOString();
-      state.merchants[0].webhookConfigured = true;
-    }
-  }
+  // -------------------------------------------------------------------------
+  // Audit log
+  // -------------------------------------------------------------------------
 
-  // -------------------------------------------------------------
-  // ENTITY CRUD & RETRIEVAL
-  // -------------------------------------------------------------
-  public getCases(env?: AppEnvironment): RecoveryCase[] {
-    return this.getState(env).recoveryCases;
-  }
+  getAuditLogs(limit = 500): { logs: AuditLogRecord[]; total: number } {
+    const [countRow] = this.db
+      .select({ n: sql<number>`count(*)` })
+      .from(schema.auditLogs)
+      .where(
+        condition(
+          eq(schema.auditLogs.organizationId, this.organizationId),
+          eq(schema.auditLogs.environment, this.environment)
+        )
+      )
+      .all();
 
-  public getCaseById(id: string, env?: AppEnvironment): RecoveryCase | null {
-    const state = this.getState(env);
-    return state.recoveryCases.find(c => c.id === id || c.paymentId === id) || null;
-  }
+    const rows = this.db
+      .select()
+      .from(schema.auditLogs)
+      .where(
+        condition(
+          eq(schema.auditLogs.organizationId, this.organizationId),
+          eq(schema.auditLogs.environment, this.environment)
+        )
+      )
+      .orderBy(desc(schema.auditLogs.createdAt))
+      .limit(limit)
+      .all();
 
-  public saveCase(caseObj: RecoveryCase, env?: AppEnvironment): void {
-    const state = this.getState(env);
-    const existingIndex = state.recoveryCases.findIndex(c => c.id === caseObj.id || c.paymentId === caseObj.paymentId);
-    if (existingIndex >= 0) {
-      state.recoveryCases[existingIndex] = { ...caseObj, updatedAt: new Date().toISOString() };
-    } else {
-      state.recoveryCases.unshift(caseObj);
-    }
-  }
-
-  public getPayments(env?: AppEnvironment): Payment[] {
-    return this.getState(env).payments;
-  }
-
-  public savePayment(payment: Payment, env?: AppEnvironment): void {
-    const state = this.getState(env);
-    const existingIdx = state.payments.findIndex(p => p.id === payment.id || p.externalPaymentId === payment.externalPaymentId);
-    if (existingIdx >= 0) {
-      state.payments[existingIdx] = payment;
-    } else {
-      state.payments.unshift(payment);
-    }
-  }
-
-  public getCustomers(env?: AppEnvironment): Customer[] {
-    return this.getState(env).customers;
-  }
-
-  public saveCustomer(customer: Customer, env?: AppEnvironment): void {
-    const state = this.getState(env);
-    const existingIdx = state.customers.findIndex(c => c.id === customer.id || c.externalCustomerId === customer.externalCustomerId);
-    if (existingIdx >= 0) {
-      state.customers[existingIdx] = customer;
-    } else {
-      state.customers.unshift(customer);
-    }
-  }
-
-  public getPolicy(env?: AppEnvironment): MerchantPolicy {
-    return this.getState(env).merchantPolicy;
-  }
-
-  public updatePolicy(newPolicy: Partial<MerchantPolicy>, env?: AppEnvironment): MerchantPolicy {
-    const state = this.getState(env);
-    state.merchantPolicy = {
-      ...state.merchantPolicy,
-      ...newPolicy,
-      updatedAt: new Date().toISOString(),
+    return {
+      total: Number(countRow?.n ?? 0),
+      logs: rows.map((row) => ({
+        id: row.id,
+        actorType: row.actorType,
+        actorId: row.actorId,
+        action: row.action,
+        resourceType: row.resourceType,
+        resourceId: row.resourceId,
+        details: row.details,
+        metadata: row.metadata ?? undefined,
+        createdAt: row.createdAt,
+      })),
     };
-    this.addAuditLog(
-      createAuditLog('POLICY_UPDATED', 'POLICY', 'merchant_policy', `Updated policy limits: Retry cap ${state.merchantPolicy.maximumRetryAttempts}, Limit ₹${state.merchantPolicy.automaticRecoveryLimit}`, 'MERCHANT_USER'),
-      env
-    );
-    return state.merchantPolicy;
   }
 
-  public recordStrategyOutcome(outcome: StrategyOutcomeRecord, env?: AppEnvironment): void {
-    const state = this.getState(env);
-    state.strategyOutcomes.unshift(outcome);
-  }
-
-  public getStrategyPerformance(env?: AppEnvironment): StrategyPerformanceStat[] {
-    const state = this.getState(env);
-    const outcomes = state.strategyOutcomes;
-
-    const strategies: RecoveryCase['strategy']['recommendedAction'][] = [
-      'SEND_PAYMENT_LINK',
-      'SUGGEST_ALTERNATE_PAYMENT_METHOD',
-      'SMART_RETRY_NOW',
-      'RETRY_AT_OPTIMAL_TIME',
-      'ESCALATE_TO_HUMAN',
-      'OFFER_PLAN_DOWNGRADE',
-    ];
-
-    const labels: Record<string, string> = {
-      SEND_PAYMENT_LINK: 'UPI / Conversational Payment Link',
-      SUGGEST_ALTERNATE_PAYMENT_METHOD: 'Alternate Payment Method / Card Update',
-      SMART_RETRY_NOW: 'Immediate Gateway Switch Retry',
-      RETRY_AT_OPTIMAL_TIME: 'Salary Liquidity Window Auto-Debit',
-      ESCALATE_TO_HUMAN: 'VIP Account Manager Outreach',
-      OFFER_PLAN_DOWNGRADE: 'Flexible Billing Retention Offer',
-    };
-
-    return strategies.map((strat) => {
-      const matchOutcomes = outcomes.filter(o => o.strategy === strat);
-      const totalCases = matchOutcomes.length;
-      const recoveredCount = matchOutcomes.filter(o => o.result === 'SUCCESS').length;
-      const totalRevenueRecovered = matchOutcomes
-        .filter(o => o.result === 'SUCCESS')
-        .reduce((sum, o) => sum + o.recoveredAmount, 0);
-
-      const successRate = totalCases > 0 ? Math.round((recoveredCount / totalCases) * 100) / 100 : 0;
-      const avgTime = totalCases > 0
-        ? Math.round(matchOutcomes.reduce((sum, o) => sum + o.recoveryTimeSeconds, 0) / (totalCases * 60))
-        : 0;
-
-      return {
-        strategy: strat,
-        label: labels[strat] || strat,
-        successRate,
-        totalCases,
-        recoveredCount,
-        totalRevenueRecovered,
-        averageRecoveryTimeMinutes: avgTime || (strat === 'SMART_RETRY_NOW' ? 2 : 18),
-        historicalConfidence: totalCases > 0 ? Math.min(0.98, 0.75 + (totalCases * 0.02)) : 0.70,
-        isRealData: totalCases > 0,
-      };
-    });
-  }
-
-  public getAuditLogs(env?: AppEnvironment): AuditLogRecord[] {
-    return this.getState(env).auditLogs;
-  }
-
-  public addAuditLog(log: AuditLogRecord, env?: AppEnvironment): void {
-    this.getState(env).auditLogs.unshift(log);
+  addAuditLog(log: AuditLogRecord): void {
+    this.db
+      .insert(schema.auditLogs)
+      .values({
+        id: log.id,
+        organizationId: this.organizationId,
+        environment: this.environment,
+        actorType: log.actorType,
+        actorId: log.actorId,
+        action: log.action,
+        resourceType: log.resourceType,
+        resourceId: log.resourceId,
+        details: log.details,
+        metadata: log.metadata ?? null,
+        createdAt: log.createdAt,
+      })
+      .onConflictDoNothing()
+      .run();
   }
 }
 
-export const db = RevenueRecoveryDB.getInstance();
+// ---------------------------------------------------------------------------
+// Factory
+// ---------------------------------------------------------------------------
+
+/**
+ * Returns the repository scoped to one organisation + one environment.
+ * This is the only way request handlers should reach the database.
+ */
+export function getStore(organizationId: string, environment: AppEnvironment): RecoveryStore {
+  return new RecoveryStore(organizationId, environment);
+}
+
+// ---------------------------------------------------------------------------
+// Constants
+// ---------------------------------------------------------------------------
+
+const STRATEGY_ORDER: RecoveryAction[] = [
+  'SEND_PAYMENT_LINK',
+  'SUGGEST_ALTERNATE_PAYMENT_METHOD',
+  'SMART_RETRY_NOW',
+  'RETRY_AT_OPTIMAL_TIME',
+  'ESCALATE_TO_HUMAN',
+  'OFFER_PLAN_DOWNGRADE',
+];
+
+const STRATEGY_LABELS: Record<string, string> = {
+  SEND_PAYMENT_LINK: 'UPI / Conversational Payment Link',
+  SUGGEST_ALTERNATE_PAYMENT_METHOD: 'Alternate Payment Method / Card Update',
+  SMART_RETRY_NOW: 'Immediate Gateway Switch Retry',
+  RETRY_AT_OPTIMAL_TIME: 'Salary Liquidity Window Auto-Debit',
+  ESCALATE_TO_HUMAN: 'VIP Account Manager Outreach',
+  OFFER_PLAN_DOWNGRADE: 'Flexible Billing Retention Offer',
+};
