@@ -6,7 +6,6 @@ import { NextRequest } from 'next/server';
 import { db, freshDatabase } from '../helpers/db';
 import { POST as webhook } from '@/app/api/webhooks/razorpay/route';
 import { POST as register } from '@/app/api/auth/register/route';
-import { SESSION_COOKIE } from '@/lib/auth/token';
 import { getStore } from '@/lib/db/store';
 import * as schema from '@/lib/db/schema';
 

@@ -22,7 +22,6 @@ import {
 
 declare global {
   // Tracks transaction nesting depth across the single synchronous connection.
-  // eslint-disable-next-line no-var
   var __rrbTxDepth: number | undefined;
 }
 
@@ -888,7 +887,7 @@ export class RecoveryStore {
         resourceType: row.resourceType,
         resourceId: row.resourceId,
         details: row.details,
-        metadata: row.metadata ?? undefined,
+        metadata: (row.metadata ?? undefined) as AuditLogRecord['metadata'],
         createdAt: row.createdAt,
       })),
     };

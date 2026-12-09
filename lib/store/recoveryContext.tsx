@@ -261,6 +261,8 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(`/api/bootstrap?env=${environment}`, { cache: 'no-store' });
 
       if (res.status === 401) {
+                // Full reload intentionally wipes all client state on session expiry.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = '/login';
         return;
       }
@@ -286,6 +288,7 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
   }, [environment]);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mount-time fetch of workspace data is intentional
     refreshStore();
   }, [refreshStore]);
 
@@ -304,6 +307,8 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
 
       const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
+                // Full reload intentionally wipes all client state on session expiry.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.href = '/login';
         throw new Error('Authentication required.');
       }
@@ -454,6 +459,7 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
   );
 
   // Resolves the golden-path demo case once TEST data has landed.
+  /* eslint-disable react-hooks/set-state-in-effect -- selecting the queued case when server data arrives is intentional */
   useEffect(() => {
     if (!pendingCaseId || loadedEnvironment !== 'TEST') return;
     const target =
@@ -465,6 +471,7 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
       setPendingCaseId(null);
     }
   }, [pendingCaseId, cases, loadedEnvironment]);
+  /* eslint-enable react-hooks/set-state-in-effect */
 
   const signOut = useCallback(async () => {
     try {
@@ -472,6 +479,8 @@ export function RecoveryProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Session cookie is cleared client-side by the redirect either way.
     }
+        // Full reload intentionally wipes all client state on sign-out.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.href = '/login';
   }, []);
 

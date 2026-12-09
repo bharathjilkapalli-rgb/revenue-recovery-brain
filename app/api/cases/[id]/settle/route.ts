@@ -10,7 +10,7 @@ import { readEnvironment, serverError } from '@/lib/api/validation';
  */
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const auth = await getAuth(req);
@@ -25,7 +25,7 @@ export async function POST(
     }
 
     const store = getStore(auth.organizationId, environment);
-    const targetCase = store.getCaseById(params.id);
+    const targetCase = store.getCaseById((await params).id);
     if (!targetCase) {
       return NextResponse.json({ error: 'Case not found' }, { status: 404 });
     }

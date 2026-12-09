@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import {
   ResponsiveContainer,
   AreaChart,
@@ -33,12 +33,18 @@ const FAILURE_DATA = [
   { name: 'Multi-Retry Block', count: 47, recoverable: 18, color: '#f43f5e' },
 ];
 
-export function RecoveryCharts() {
-  const [mounted, setMounted] = useState(false);
+// SSR-safe hydration flip: false on the server and during hydration, true
+// immediately after — no effect, no setState, no cascade render.
+const subscribeOnMount = () => () => {};
+const getMountedSnapshot = () => true;
+const getServerMountedSnapshot = () => false;
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+export function RecoveryCharts() {
+  const mounted = useSyncExternalStore(
+    subscribeOnMount,
+    getMountedSnapshot,
+    getServerMountedSnapshot
+  );
 
   if (!mounted) {
     return (

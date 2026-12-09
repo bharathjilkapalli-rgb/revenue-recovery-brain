@@ -1,6 +1,6 @@
 import { beforeEach, describe, it } from 'node:test';
 import { expect } from 'expect';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { db, freshDatabase } from '../helpers/db';
 import * as schema from '@/lib/db/schema';
 import { ensureSeeded } from '@/lib/db/seed';

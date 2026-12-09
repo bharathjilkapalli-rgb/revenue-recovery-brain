@@ -215,15 +215,15 @@ export interface RecoveryActionRecord {
   completedAt?: string;
   result?: 'SUCCESS' | 'FAILURE' | 'PENDING';
   externalReference?: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface AgentDecisionRecord {
   id: string;
   recoveryCaseId: string;
   agentName: 'Diagnosis Agent' | 'Prediction Agent' | 'Customer Agent' | 'Strategy Agent' | 'Guardrail Agent' | 'Execution Agent' | 'Learning Loop';
-  inputContext: Record<string, any>;
-  output: Record<string, any>;
+  inputContext: Record<string, unknown>;
+  output: Record<string, unknown>;
   confidence: number;
   createdAt: string;
 }
@@ -236,7 +236,7 @@ export interface AgentActivityLog {
   action: string;
   latencyMs: number;
   status: 'SUCCESS' | 'WARN' | 'POLICY_BLOCKED';
-  payload?: any;
+  payload?: unknown;
 }
 
 export interface MerchantPolicy {
@@ -269,7 +269,7 @@ export interface WebhookEventRecord {
   id: string;
   externalEventId: string;
   eventType: string;
-  payload: any;
+  payload: unknown;
   signatureValid: boolean;
   processingStatus: 'PROCESSED' | 'FAILED' | 'ALREADY_PROCESSED' | 'SKIPPED';
   receivedAt: string;
@@ -285,7 +285,7 @@ export interface AuditLogRecord {
   resourceType: 'PAYMENT' | 'RECOVERY_CASE' | 'POLICY' | 'WEBHOOK' | 'PAYMENT_LINK' | 'MERCHANT';
   resourceId: string;
   details: string;
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
   createdAt: string;
 }
 
@@ -309,7 +309,7 @@ export interface CopilotMessage {
   quickActions?: {
     label: string;
     action: string;
-    payload?: any;
+    payload?: unknown;
   }[];
   structuredData?: {
     type: 'breakdown' | 'strategy_list' | 'leak_alert' | 'execution_summary';

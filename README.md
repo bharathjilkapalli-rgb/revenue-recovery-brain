@@ -3,7 +3,7 @@
 > **An autonomous multi-agent AI system that turns failed payments into intelligent, customer-aware recovery opportunities.**  
 > *Built for the Razorpay Buildathon — Track 3: AI Revenue Recovery.*
 
-[![Next.js](https://img.shields.io/badge/Next.js-14.2-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8?style=for-the-badge&logo=tailwindcss)](https://tailwindcss.com/)
 [![Razorpay](https://img.shields.io/badge/Razorpay-Integration-0C2340?style=for-the-badge&logo=razorpay)](https://razorpay.com/)
@@ -124,7 +124,7 @@ npm run build      # production build
 The test suite covers session-token signing/expiry/tampering, password hashing, role-based
 access control, multi-tenant data isolation (org + TEST/LIVE environment scoping), SQL metric
 aggregation, transaction rollback, first-boot seed idempotency, the full auth API flow,
-webhook HMAC verification + idempotent ingestion, the Edge middleware session gate, and the
+webhook HMAC verification + idempotent ingestion, the proxy (`proxy.ts`) session gate, and the
 agent guardrail pipeline. Tests run against isolated temporary SQLite files — the development
 database is never touched.
 

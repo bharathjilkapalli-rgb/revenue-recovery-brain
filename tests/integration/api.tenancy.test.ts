@@ -95,13 +95,13 @@ describe('multi-tenancy at the API boundary', () => {
 
     const denied = await approve(
       jsonPost(`/api/recovery/${uniqueCaseId}/approve`, {}, orgB.cookie),
-      { params: { id: uniqueCaseId } }
+      { params: Promise.resolve({ id: uniqueCaseId }) }
     );
     expect(denied.status).toBe(404);
 
     const allowed = await approve(
       jsonPost(`/api/recovery/${uniqueCaseId}/approve`, {}, orgA.cookie),
-      { params: { id: uniqueCaseId } }
+      { params: Promise.resolve({ id: uniqueCaseId }) }
     );
     expect(allowed.status).toBe(200);
 
@@ -157,7 +157,7 @@ describe('role guards', () => {
     const { cookie } = await setupWithRole('viewer');
     const res = await approve(
       jsonPost('/api/recovery/case_pay_test_9820/approve', {}, cookie),
-      { params: { id: 'case_pay_test_9820' } }
+      { params: Promise.resolve({ id: 'case_pay_test_9820' }) }
     );
     expect(res.status).toBe(403);
   });

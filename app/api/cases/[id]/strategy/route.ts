@@ -23,7 +23,7 @@ const VALID_ACTIONS: RecoveryAction[] = [
 /** Lets an operator override the Strategy Agent's pick for one case. */
 export async function POST(
   req: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const auth = await getAuth(req);
@@ -43,7 +43,7 @@ export async function POST(
     const environment = readEnvironment(req);
     const store = getStore(auth.organizationId, environment);
 
-    const targetCase = store.getCaseById(params.id);
+    const targetCase = store.getCaseById((await params).id);
     if (!targetCase) {
       return NextResponse.json({ error: 'Case not found' }, { status: 404 });
     }
