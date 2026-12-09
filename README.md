@@ -3,6 +3,8 @@
 > **An autonomous multi-agent AI system that turns failed payments into intelligent, customer-aware recovery opportunities.**  
 > *Built for the Razorpay Buildathon — Track 3: AI Revenue Recovery.*
 
+[![CI](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml)
+[![Tests](https://img.shields.io/badge/tests-93%20passing-brightgreen?style=for-the-badge)](#-quality-gates)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8?style=for-the-badge&logo=tailwindcss)](https://tailwindcss.com/)
