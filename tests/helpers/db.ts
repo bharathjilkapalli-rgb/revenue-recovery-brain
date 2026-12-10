@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { closeDatabase, getDatabase, type AppDatabase } from '@/lib/db/client';
 import { resetBootstrapCache } from '@/lib/db/bootstrap';
+import { resetRateLimits } from '@/lib/api/rateLimit';
 import * as schema from '@/lib/db/schema';
 
 const baseDir = path.join(os.tmpdir(), 'rrb-tests');
@@ -12,14 +13,16 @@ const createdFiles: string[] = [];
 
 /**
  * Points `DATABASE_PATH` at a brand-new empty file and resets the process
- * caches (connection + bootstrap-once flag), so the next repository call
- * opens and migrates a pristine database.
+ * caches (connection + bootstrap-once flag) and rate-limit buckets, so the
+ * next repository call opens and migrates a pristine database and no test
+ * inherits throttling from an earlier case.
  *
  * Call from `beforeEach`/`beforeAll` in every suite that touches data.
  */
 export function freshDatabase(): void {
   closeDatabase();
   resetBootstrapCache();
+  resetRateLimits();
   const file = path.join(baseDir, `db-${randomUUID()}.sqlite`);
   createdFiles.push(file);
   process.env.DATABASE_PATH = file;

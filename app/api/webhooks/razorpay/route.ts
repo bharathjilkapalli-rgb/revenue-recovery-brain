@@ -5,6 +5,7 @@ import { getStore } from '@/lib/db/store';
 import { resolveWebhookTarget } from '@/lib/db/webhookTarget';
 import { createAuditLog } from '@/lib/db/audit';
 import { orchestrateRecoveryCase } from '@/lib/agents/orchestrator';
+import { enforceRateLimit } from '@/lib/api/rateLimit';
 import type { AppEnvironment, FailureReason, Payment, PaymentMethod } from '@/types';
 
 type IngestResult =
@@ -29,6 +30,9 @@ type IngestResult =
  */
 export async function POST(req: NextRequest) {
   try {
+    const limited = enforceRateLimit(req, 'webhook', 300, 60_000);
+    if (limited) return limited;
+
     const rawBody = await req.text();
     const signature = req.headers.get('x-razorpay-signature') || '';
 

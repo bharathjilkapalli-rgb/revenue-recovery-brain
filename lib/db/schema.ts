@@ -74,6 +74,7 @@ export const users = sqliteTable(
     email: text('email').notNull(),
     name: text('name').notNull(),
     passwordHash: text('password_hash').notNull(),
+    emailVerifiedAt: text('email_verified_at'),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
@@ -123,6 +124,32 @@ export const sessions = sqliteTable(
   (t) => ({
     tokenIdx: uniqueIndex('sessions_token_hash_idx').on(t.tokenHash),
     userIdx: index('sessions_user_idx').on(t.userId),
+  })
+);
+
+/**
+ * Single-use tokens for password resets and email verification.
+ *
+ * Only the SHA-256 of the token is stored, so a database leak cannot be
+ * replayed against real accounts. Consumed tokens are stamped (`used_at`)
+ * rather than deleted so attempted replays are auditable.
+ */
+export const authTokens = sqliteTable(
+  'auth_tokens',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['PASSWORD_RESET', 'EMAIL_VERIFY'] }).notNull(),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: text('expires_at').notNull(),
+    usedAt: text('used_at'),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => ({
+    tokenIdx: uniqueIndex('auth_tokens_token_hash_idx').on(t.tokenHash),
+    userIdx: index('auth_tokens_user_idx').on(t.userId),
   })
 );
 

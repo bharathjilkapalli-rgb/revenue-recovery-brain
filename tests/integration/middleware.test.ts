@@ -56,3 +56,38 @@ describe('middleware session gate', () => {
     expect(res.status).toBe(401);
   });
 });
+
+describe('CSRF origin guard', () => {
+  function write(path: string, origin?: string): NextRequest {
+    const headers: Record<string, string> = {};
+    if (origin) headers.origin = origin;
+    return new NextRequest(`http://localhost${path}`, { method: 'POST', headers });
+  }
+
+  it('rejects cross-origin state-changing requests', async () => {
+    const res = await proxy(write('/api/cases', 'https://evil.example'));
+    expect(res.status).toBe(403);
+    expect((await res.json()).error).toMatch(/Cross-origin/);
+  });
+
+  it('treats a malformed Origin header as hostile', async () => {
+    const res = await proxy(write('/api/cases', 'not-a-url'));
+    expect(res.status).toBe(403);
+  });
+
+  it('admits same-origin writes and non-browser clients (no Origin header)', async () => {
+    // Public path: no session needed, so anything but a 403 means the
+    // origin guard let it through.
+    expect(isNext(await proxy(write('/api/auth/login', 'http://localhost')))).toBe(true);
+    expect(isNext(await proxy(write('/api/auth/login')))).toBe(true);
+  });
+
+  it('never blocks cross-origin reads', async () => {
+    const req = new NextRequest('http://localhost/api/bootstrap', {
+      headers: { origin: 'https://evil.example' },
+    });
+    const res = await proxy(req);
+    // Reaches the auth gate (401), not the origin guard (403).
+    expect(res.status).toBe(401);
+  });
+});

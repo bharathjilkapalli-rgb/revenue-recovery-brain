@@ -4,7 +4,7 @@
 > *Built for the Razorpay Buildathon — Track 3: AI Revenue Recovery.*
 
 [![CI](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-93%20passing-brightgreen?style=for-the-badge)](#-quality-gates)
+[![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen?style=for-the-badge)](#-quality-gates)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8?style=for-the-badge&logo=tailwindcss)](https://tailwindcss.com/)
@@ -119,13 +119,15 @@ Every push and pull request runs the full gate in GitHub Actions (`.github/workf
 ```bash
 npm run lint       # ESLint (next/core-web-vitals + typescript)
 npm run typecheck  # tsc --noEmit
-npm test           # node:test — 93 unit + integration tests
+npm test           # node:test — 106 unit + integration tests
 npm run build      # production build
 ```
 
 The test suite covers session-token signing/expiry/tampering, password hashing, role-based
 access control, multi-tenant data isolation (org + TEST/LIVE environment scoping), SQL metric
 aggregation, transaction rollback, first-boot seed idempotency, the full auth API flow,
+password-reset and email-verification token lifecycle (single-use, hashed at rest), session
+listing/revocation, login rate limiting (429 + `Retry-After`), the CSRF origin guard,
 webhook HMAC verification + idempotent ingestion, the proxy (`proxy.ts`) session gate, and the
 agent guardrail pipeline. Tests run against isolated temporary SQLite files — the development
 database is never touched.
@@ -185,6 +187,11 @@ database is never touched.
 
 ## 🛡️ Security & Production Considerations
 
+- **Rate Limiting**: Fixed-window throttling on every sensitive endpoint — login (per IP *and* per account, so rotating IPs can't brute-force one account), registration, password reset, verification resend, and webhook ingestion. Exceeding the limit returns `429` with a `Retry-After` header.
+- **CSRF Defense**: The proxy rejects any state-changing request whose `Origin` header doesn't match the host. Same-origin browser writes and non-browser clients (Razorpay, curl — which send no `Origin`) pass through untouched.
+- **Password Reset & Email Verification**: Single-use, SHA-256-hashed tokens (30 min / 24 h TTLs) stored in `auth_tokens`; consumption is an atomic guarded update, so replays can only win once. A completed reset revokes every existing session for the account. Reset responses never reveal whether an address exists.
+- **Session Management**: Users can list and individually revoke their active sessions (`/api/auth/sessions`); revocation is scoped to the caller, so a foreign session id is a `404`, never an existence leak.
+- **Structured Logging**: One JSON line per event (`lib/log.ts`) — auth events, email delivery, API errors with stack traces. Production error responses return a generic message; internals stay in the log.
 - **Secret Isolation**: All Razorpay private keys and webhook secrets reside strictly server-side and are never bundled into client-side JavaScript.
 - **Idempotency Guarantee**: Inbound webhooks are indexed by `externalEventId` to prevent duplicate case creation or double-recovery execution.
 - **Timing-Safe Signatures**: Webhook signatures are validated using `crypto.timingSafeEqual` to safeguard against timing attacks.

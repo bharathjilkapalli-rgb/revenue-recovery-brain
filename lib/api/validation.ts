@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { log } from '@/lib/log';
 import type { AppEnvironment } from '@/types';
 
 export const environmentSchema = z.enum(['TEST', 'LIVE']);
@@ -57,6 +58,15 @@ export async function parseBody<S extends z.ZodTypeAny>(
 
 export function serverError(err: unknown): NextResponse {
   const message = err instanceof Error ? err.message : 'Internal Server Error';
-  console.error('[api]', message, err instanceof Error ? err.stack : '');
-  return NextResponse.json({ error: message }, { status: 500 });
+  log.error('api.server_error', {
+    message,
+    stack: err instanceof Error ? err.stack : undefined,
+  });
+  // Full details go to the structured log; clients in production get a
+  // generic body so internals never leak through an error response.
+  const expose = process.env.NODE_ENV !== 'production';
+  return NextResponse.json(
+    { error: expose ? message : 'Internal Server Error.' },
+    { status: 500 }
+  );
 }

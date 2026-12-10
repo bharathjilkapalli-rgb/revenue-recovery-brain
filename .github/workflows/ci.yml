@@ -17,6 +17,9 @@ jobs:
       # Build-time only; never a real secret. Production sets its own.
       SESSION_SECRET: ci-build-session-secret-0123456789abcdef
       SEED_DEMO_DATA: "false"
+      # Hermetic builds: log-only email driver, no insecure webhook hatch.
+      EMAIL_PROVIDER: console
+      ALLOW_INSECURE_WEBHOOKS: "false"
     steps:
       - uses: actions/checkout@v4
 

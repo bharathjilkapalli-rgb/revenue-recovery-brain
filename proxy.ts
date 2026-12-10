@@ -9,9 +9,30 @@ const PUBLIC_PATHS = new Set([
 
 const PUBLIC_PREFIXES = ['/api/auth/', '/api/webhooks/', '/_next/', '/icons/'];
 
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 function isPublic(pathname: string): boolean {
   if (PUBLIC_PATHS.has(pathname)) return true;
   return PUBLIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
+/**
+ * CSRF guard: rejects cross-origin state-changing requests.
+ *
+ * Browsers attach an `Origin` header to every cross-origin write; same-origin
+ * requests either match our host or omit the header entirely. Server-to-server
+ * callers (Razorpay webhooks, curl) never send `Origin`, so they pass. Combined
+ * with the SameSite=Lax session cookie this closes the CSRF surface.
+ */
+function isCrossOriginWrite(req: NextRequest): boolean {
+  if (!UNSAFE_METHODS.has(req.method)) return false;
+  const origin = req.headers.get('origin');
+  if (!origin) return false; // non-browser client — nothing to forge
+  try {
+    return new URL(origin).host !== req.nextUrl.host;
+  } catch {
+    return true; // malformed Origin header → treat as hostile
+  }
 }
 
 /**
@@ -22,6 +43,10 @@ function isPublic(pathname: string): boolean {
  * in each route handler via `getAuth()`.
  */
 export async function proxy(req: NextRequest) {
+  if (isCrossOriginWrite(req)) {
+    return NextResponse.json({ error: 'Cross-origin request rejected.' }, { status: 403 });
+  }
+
   const { pathname } = req.nextUrl;
 
   if (isPublic(pathname)) return NextResponse.next();
