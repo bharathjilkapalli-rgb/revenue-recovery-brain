@@ -5,6 +5,7 @@ const PUBLIC_PATHS = new Set([
   '/login',
   '/register',
   '/favicon.ico',
+  '/api/health',
 ]);
 
 const PUBLIC_PREFIXES = ['/api/auth/', '/api/webhooks/', '/_next/', '/icons/'];

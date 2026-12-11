@@ -6,7 +6,7 @@ import * as schema from '@/lib/db/schema';
 import { createAuthToken, PASSWORD_RESET_TTL_MS } from '@/lib/auth/authTokens';
 import { sendEmail } from '@/lib/email/driver';
 import { enforceRateLimit, rateLimit, tooManyRequests } from '@/lib/api/rateLimit';
-import { parseBody, serverError } from '@/lib/api/validation';
+import { parseBody, requestOrigin, serverError } from '@/lib/api/validation';
 import { log } from '@/lib/log';
 
 const forgotSchema = z.object({ email: z.email() });
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     let devLink: string | undefined;
     if (user) {
       const { token } = createAuthToken(user.id, 'PASSWORD_RESET', PASSWORD_RESET_TTL_MS);
-      const link = `${req.nextUrl.origin}/reset-password?token=${token}`;
+      const link = `${requestOrigin(req)}/reset-password?token=${token}`;
       try {
         const sent = await sendEmail({
           to: user.email,

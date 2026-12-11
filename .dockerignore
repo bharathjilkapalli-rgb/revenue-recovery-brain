@@ -1,0 +1,17 @@
+# Build context hygiene — everything here is either regenerated or irrelevant
+# inside the container.
+node_modules
+.next
+out
+build
+data
+coverage
+.git
+.github
+.env
+.env*.local
+*.log
+*.tsbuildinfo
+next-env.d.ts
+Dockerfile
+.dockerignore

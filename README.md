@@ -134,6 +134,32 @@ database is never touched.
 
 ---
 
+## 🐳 Deployment
+
+The app ships as a production container built on Next.js **standalone output**
+(`.next/standalone` — only the traced server and dependencies are copied):
+
+```bash
+docker build -t revenue-recovery-brain .
+docker run -p 3000:3000 \
+  -e SESSION_SECRET="$(openssl rand -base64 48)" \
+  -v rrb-data:/data \
+  revenue-recovery-brain
+```
+
+| Concern | Where it lands |
+| --- | --- |
+| Session signing | `SESSION_SECRET` (≥ 32 chars) — **required**, the app refuses to serve without it |
+| Persistence | `DATABASE_PATH=/data/recovery-brain.sqlite` (image default) — mount a **volume at `/data`** |
+| Demo data | `SEED_DEMO_DATA=true` seeds the founder login + TEST sandbox on first boot |
+| Email | `EMAIL_PROVIDER=console` (links land in the server log); set `resend` + `RESEND_API_KEY` for real delivery |
+| Health | `GET /api/health` — 200 when the DB is open and migrations are current (used by the Docker `HEALTHCHECK`) |
+
+Any Dockerfile-based platform works (Railway, Render, Fly.io): point it at this repo, mount a
+volume at `/data`, and set the variables above.
+
+---
+
 ## 🧪 Recruiter / Judge Interactive Test Walkthrough (2-Minute Demo)
 
 1. **Launch the Golden Path Demo**: Click the **`Demo: Rahul S.`** badge in the top navigation.

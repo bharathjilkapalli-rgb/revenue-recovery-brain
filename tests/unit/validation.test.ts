@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import { expect } from 'expect';
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { parseBody, readEnvironment } from '@/lib/api/validation';
+import { parseBody, readEnvironment, requestOrigin } from '@/lib/api/validation';
 
 function req(url: string): NextRequest {
   return new NextRequest(url);
@@ -66,5 +66,29 @@ describe('parseBody', () => {
       expect(result.response.status).toBe(400);
       expect((await result.response.json()).error).toMatch(/JSON/);
     }
+  });
+});
+
+describe('requestOrigin', () => {
+  it('falls back to the parsed URL when no headers are present', () => {
+    expect(requestOrigin(req('http://localhost/api/x'))).toBe('http://localhost');
+  });
+
+  it('prefers x-forwarded-host + x-forwarded-proto (behind a proxy)', () => {
+    const request = new NextRequest('http://internal:3000/api/x', {
+      headers: {
+        'x-forwarded-host': 'recoverybrain.up.railway.app',
+        'x-forwarded-proto': 'https',
+        host: 'internal:3000',
+      },
+    });
+    expect(requestOrigin(request)).toBe('https://recoverybrain.up.railway.app');
+  });
+
+  it('uses the Host header when nothing is forwarded', () => {
+    const request = new NextRequest('http://localhost:3002/api/x', {
+      headers: { host: 'localhost:3002' },
+    });
+    expect(requestOrigin(request)).toBe('http://localhost:3002');
   });
 });

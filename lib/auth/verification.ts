@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { createAuthToken, EMAIL_VERIFY_TTL_MS } from './authTokens';
 import { sendEmail } from '@/lib/email/driver';
+import { requestOrigin } from '@/lib/api/validation';
 import { log } from '@/lib/log';
 
 /**
@@ -18,7 +19,7 @@ export async function sendVerificationEmail(
 ): Promise<string | undefined> {
   try {
     const { token } = createAuthToken(userId, 'EMAIL_VERIFY', EMAIL_VERIFY_TTL_MS);
-    const link = `${req.nextUrl.origin}/verify-email?token=${token}`;
+    const link = `${requestOrigin(req)}/verify-email?token=${token}`;
 
     const result = await sendEmail({
       to: email,

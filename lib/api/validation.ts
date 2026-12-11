@@ -24,6 +24,23 @@ export type ParsedBody<T> =
   | { ok: true; data: T }
   | { ok: false; response: NextResponse };
 
+/**
+ * Public origin of the current request, as the client sees it.
+ *
+ * Behind a proxy (Railway, nginx, Vercel) the app only sees the internal
+ * host, so email links built from `nextUrl.origin` can point at a private
+ * address like `http://0.0.0.0:3000`. Prefer the forwarded headers the
+ * platform sets, fall back to Host, and only then to the parsed URL.
+ */
+export function requestOrigin(req: NextRequest): string {
+  const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
+  if (host) {
+    const proto = req.headers.get('x-forwarded-proto') ?? 'http';
+    return `${proto}://${host}`;
+  }
+  return req.nextUrl.origin;
+}
+
 /** Validates a JSON request body against a Zod schema. */
 export async function parseBody<S extends z.ZodTypeAny>(
   req: NextRequest,
