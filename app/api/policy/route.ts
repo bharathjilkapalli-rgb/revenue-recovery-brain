@@ -41,7 +41,7 @@ export async function POST(req: NextRequest) {
     const environment = readEnvironment(req);
     const store = getStore(auth.organizationId, environment);
 
-    const policy = store.updatePolicy(body.data);
+    const policy = await store.updatePolicy(body.data);
 
     return NextResponse.json({ ok: true, policy });
   } catch (err) {

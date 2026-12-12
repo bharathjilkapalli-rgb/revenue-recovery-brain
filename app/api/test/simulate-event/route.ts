@@ -74,14 +74,14 @@ export async function POST(req: NextRequest) {
       updatedAt: now,
     };
 
-    store.saveCustomer(customer);
-    store.savePayment(payment);
+    await store.saveCustomer(customer);
+    await store.savePayment(payment);
 
-    const recoveryCase = orchestrateRecoveryCase(payment, customer, store.getPolicy());
+    const recoveryCase = orchestrateRecoveryCase(payment, customer, await store.getPolicy());
     recoveryCase.isDemoCase = true;
-    store.saveCase(recoveryCase);
+    await store.saveCase(recoveryCase);
 
-    store.addAuditLog(
+    await store.addAuditLog(
       createAuditLog(
         'TEST_EVENT_GENERATED',
         'PAYMENT',

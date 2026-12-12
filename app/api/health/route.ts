@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET() {
   try {
-    getDatabase();
+    await getDatabase();
     return NextResponse.json({ ok: true, ts: new Date().toISOString() });
   } catch {
     return NextResponse.json({ ok: false }, { status: 503 });

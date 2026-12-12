@@ -13,12 +13,12 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.json({
       environment,
-      metrics: store.getMetrics(),
+      metrics: await store.getMetrics(),
       explainability: {
-        revenueAtRisk: store.getMetricExplainability('revenueAtRisk'),
-        predictedRecoverable: store.getMetricExplainability('predictedRecoverable'),
-        recoveryRate: store.getMetricExplainability('recoveryRate'),
-        aiImpactRate: store.getMetricExplainability('aiImpactRate'),
+        revenueAtRisk: await store.getMetricExplainability('revenueAtRisk'),
+        predictedRecoverable: await store.getMetricExplainability('predictedRecoverable'),
+        recoveryRate: await store.getMetricExplainability('recoveryRate'),
+        aiImpactRate: await store.getMetricExplainability('aiImpactRate'),
       },
       timestamp: new Date().toISOString(),
     });

@@ -31,7 +31,7 @@ export async function GET(req: NextRequest) {
         ? (parsed.data.status as CaseStatus)
         : undefined;
 
-    let cases = store.getCases(status);
+    let cases = await store.getCases(status);
     if (parsed.data.limit) cases = cases.slice(0, parsed.data.limit);
 
     return NextResponse.json({

@@ -25,7 +25,8 @@ export async function POST(req: NextRequest) {
     const userLimited = rateLimit(`auth:resend:user:${auth.userId}`, 3, 60 * 60_000);
     if (!userLimited.ok) return tooManyRequests(userLimited.retryAfterSeconds);
 
-    const user = getDatabase()
+    const db = await getDatabase();
+    const user = await db
       .select()
       .from(schema.users)
       .where(eq(schema.users.id, auth.userId))

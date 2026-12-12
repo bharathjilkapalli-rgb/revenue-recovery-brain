@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
     const body = await parseBody(req, verifySchema);
     if (!body.ok) return body.response;
 
-    const userId = consumeAuthToken(body.data.token, 'EMAIL_VERIFY');
+    const userId = await consumeAuthToken(body.data.token, 'EMAIL_VERIFY');
     if (!userId) {
       return NextResponse.json(
         { error: 'This verification link is invalid or has expired.' },
@@ -28,7 +28,8 @@ export async function POST(req: NextRequest) {
     }
 
     const now = new Date().toISOString();
-    getDatabase()
+    const db = await getDatabase();
+    await db
       .update(schema.users)
       .set({ emailVerifiedAt: now, updatedAt: now })
       .where(eq(schema.users.id, userId))

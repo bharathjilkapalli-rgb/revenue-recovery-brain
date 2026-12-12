@@ -3,8 +3,9 @@
 # Revenue Recovery Brain — production image
 #
 # Multi-stage build on Next.js standalone output: only the traced server,
-# node_modules and static assets ship in the final layer. The SQLite file
-# lives at DATABASE_PATH (/data by default) — mount a persistent volume there.
+# node_modules and static assets ship in the final layer. The database is a
+# SQLite file at DATABASE_PATH (/data by default) — mount a persistent volume
+# there — or a hosted Turso database when TURSO_DATABASE_URL is set.
 # ==============================================================================
 
 FROM node:24-slim AS base
@@ -13,12 +14,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # --- dependencies -----------------------------------------------------------
 FROM base AS deps
 WORKDIR /app
-# better-sqlite3 compiles from source when the prebuilt binary isn't usable;
-# node-gyp needs a C toolchain. Only the build stage installs this — the
-# final image below stays slim.
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends python3 make g++ \
-  && rm -rf /var/lib/apt/lists/*
+# No C toolchain needed: @libsql/client ships prebuilt platform binaries via
+# npm optional dependencies (this image replaced better-sqlite3's node-gyp
+# build), so `npm ci` stays fast and the layer stays slim.
 COPY package.json package-lock.json ./
 RUN npm ci
 

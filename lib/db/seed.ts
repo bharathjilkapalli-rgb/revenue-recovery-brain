@@ -1,4 +1,4 @@
-import type { AppDatabase } from './client';
+import type { AppDatabase, DbHandle } from './client';
 import * as schema from './schema';
 import {
   INITIAL_TEST_CUSTOMERS,
@@ -26,11 +26,12 @@ export function isSeedingEnabled(): boolean {
  * Shared by the first-boot seed and by workspace registration so a brand new
  * account is immediately explorable instead of showing an empty dashboard.
  */
-export function seedTestDataset(db: AppDatabase, organizationId: string): void {
+export async function seedTestDataset(db: DbHandle, organizationId: string): Promise<void> {
   const now = new Date().toISOString();
   const cases = generateTestModeCases();
 
-  db.insert(schema.customers)
+  await db
+    .insert(schema.customers)
     .values(
       INITIAL_TEST_CUSTOMERS.map((c) => ({
         id: c.id,
@@ -54,7 +55,8 @@ export function seedTestDataset(db: AppDatabase, organizationId: string): void {
     .onConflictDoNothing()
     .run();
 
-  db.insert(schema.payments)
+  await db
+    .insert(schema.payments)
     .values(
       INITIAL_TEST_PAYMENTS.map((p) => ({
         id: p.id,
@@ -80,7 +82,8 @@ export function seedTestDataset(db: AppDatabase, organizationId: string): void {
     .onConflictDoNothing()
     .run();
 
-  db.insert(schema.recoveryCases)
+  await db
+    .insert(schema.recoveryCases)
     .values(
       cases.map((c) => ({
         id: c.id,
@@ -106,7 +109,8 @@ export function seedTestDataset(db: AppDatabase, organizationId: string): void {
     .onConflictDoNothing()
     .run();
 
-  db.insert(schema.strategyOutcomes)
+  await db
+    .insert(schema.strategyOutcomes)
     .values([
       {
         id: 'out_test_1',
@@ -138,7 +142,8 @@ export function seedTestDataset(db: AppDatabase, organizationId: string): void {
     .onConflictDoNothing()
     .run();
 
-  db.insert(schema.auditLogs)
+  await db
+    .insert(schema.auditLogs)
     .values([
       {
         id: `aud_seed_${organizationId}_1`,
@@ -214,10 +219,10 @@ function merchantRows(organizationId: string, displayName: string, now: string) 
  *
  * Set `SEED_DEMO_DATA=false` (recommended for production) to disable it.
  */
-export function ensureSeeded(db: AppDatabase): SeedResult | null {
+export async function ensureSeeded(db: AppDatabase): Promise<SeedResult | null> {
   if (!isSeedingEnabled()) return null;
 
-  const existing = db.select().from(schema.organizations).limit(1).all();
+  const existing = await db.select().from(schema.organizations).limit(1).all();
   if (existing.length > 0) return null;
 
   const now = new Date().toISOString();
@@ -225,8 +230,11 @@ export function ensureSeeded(db: AppDatabase): SeedResult | null {
   const demoUserEmail = process.env.SEED_DEMO_USER_EMAIL || 'founder@recoverybrain.in';
   const demoUserPassword = process.env.SEED_DEMO_USER_PASSWORD || 'Demo@1234';
 
-  db.transaction(() => {
-    db.insert(schema.organizations)
+  // Every statement issues on `tx`, so on a hosted (non-file) engine they all
+  // commit together instead of escaping the transaction.
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(schema.organizations)
       .values({
         id: organizationId,
         name: 'Acme Technologies India',
@@ -237,7 +245,8 @@ export function ensureSeeded(db: AppDatabase): SeedResult | null {
       })
       .run();
 
-    db.insert(schema.users)
+    await tx
+      .insert(schema.users)
       .values({
         id: 'usr_demo_founder',
         email: demoUserEmail.toLowerCase(),
@@ -248,7 +257,8 @@ export function ensureSeeded(db: AppDatabase): SeedResult | null {
       })
       .run();
 
-    db.insert(schema.memberships)
+    await tx
+      .insert(schema.memberships)
       .values({
         id: 'mem_demo_founder',
         userId: 'usr_demo_founder',
@@ -258,13 +268,12 @@ export function ensureSeeded(db: AppDatabase): SeedResult | null {
       })
       .run();
 
-    db.insert(schema.merchants)
-      .values(merchantRows(organizationId, 'Acme Technologies India', now))
-      .run();
-    db.insert(schema.merchantPolicies).values(policyRows(organizationId, now)).run();
-    seedTestDataset(db, organizationId);
+    await tx.insert(schema.merchants).values(merchantRows(organizationId, 'Acme Technologies India', now)).run();
+    await tx.insert(schema.merchantPolicies).values(policyRows(organizationId, now)).run();
+    await seedTestDataset(tx, organizationId);
 
-    db.insert(schema.auditLogs)
+    await tx
+      .insert(schema.auditLogs)
       .values({
         id: 'aud_seed_live_1',
         organizationId,
@@ -288,26 +297,29 @@ export function ensureSeeded(db: AppDatabase): SeedResult | null {
 /**
  * Workspace scaffolding shared by registration and the first-boot seed.
  *
- * Runs inside the caller's transaction (better-sqlite3 uses one connection, so
- * statements issued here join the open transaction) and gives every new
- * workspace a usable TEST sandbox instead of an empty dashboard.
+ * Runs on the handle it is given — inside registration that is the open
+ * transaction, so merchants, policy and the sandbox dataset commit atomically
+ * with the new organisation and give every workspace a usable TEST sandbox
+ * instead of an empty dashboard.
  */
-export function createWorkspaceScaffolding(
-  db: AppDatabase,
+export async function createWorkspaceScaffolding(
+  db: DbHandle,
   organizationId: string,
   displayName: string
-): void {
+): Promise<void> {
   const now = new Date().toISOString();
-  db.insert(schema.merchants)
+  await db
+    .insert(schema.merchants)
     .values(merchantRows(organizationId, displayName, now))
     .onConflictDoNothing()
     .run();
-  db.insert(schema.merchantPolicies)
+  await db
+    .insert(schema.merchantPolicies)
     .values(policyRows(organizationId, now))
     .onConflictDoNothing()
     .run();
 
   if (isSeedingEnabled()) {
-    seedTestDataset(db, organizationId);
+    await seedTestDataset(db, organizationId);
   }
 }

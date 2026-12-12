@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
     // their guardrails by omitting the field.
     const policy = body.data.policy
       ? (body.data.policy as unknown as MerchantPolicy)
-      : getStore(auth.organizationId, 'TEST').getPolicy();
+      : await getStore(auth.organizationId, 'TEST').getPolicy();
 
     const result = orchestrateRecoveryCase(payment, customer, policy);
     return NextResponse.json(result);

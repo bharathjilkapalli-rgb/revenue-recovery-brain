@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
     const rawBody = await req.text();
     const signature = req.headers.get('x-razorpay-signature') || '';
 
-    const target = resolveWebhookTarget(rawBody, signature);
+    const target = await resolveWebhookTarget(rawBody, signature);
     if (!target) {
       return NextResponse.json(
         {
@@ -55,8 +55,8 @@ export async function POST(req: NextRequest) {
 
     const store = getStore(target.organization.id, environment);
 
-    const result: IngestResult = store.runInTransaction((txn) => {
-      const claimed = txn.recordWebhookEvent({
+    const result: IngestResult = await store.runInTransaction(async (txn) => {
+      const claimed = await txn.recordWebhookEvent({
         id: `wh_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
         externalEventId: details.eventId,
         eventType: details.eventType,
@@ -71,8 +71,8 @@ export async function POST(req: NextRequest) {
         return { duplicate: true as const };
       }
 
-      txn.touchWebhookReceived();
-      txn.addAuditLog(
+      await txn.touchWebhookReceived();
+      await txn.addAuditLog(
         createAuditLog(
           'WEBHOOK_RECEIVED',
           'WEBHOOK',
@@ -120,16 +120,16 @@ export async function POST(req: NextRequest) {
 
 type Txn = ReturnType<typeof getStore>;
 
-function ingestPaymentFailed(
+async function ingestPaymentFailed(
   txn: Txn,
   details: ReturnType<typeof extractEventDetails>
-): IngestResult {
+): Promise<IngestResult> {
   const paymentAmount = details.amountRupees || 4999;
   const paymentMethod = (details.method || 'UPI') as PaymentMethod;
   const failureReason = (details.failureReason || 'Temporary Bank Failure') as FailureReason;
 
   const customerId = `cust_${(details.customerEmail || 'customer').replace(/[^a-zA-Z0-9]/g, '')}`;
-  let customer = txn.getCustomers().find((c) => c.externalCustomerId === customerId);
+  let customer = (await txn.getCustomers()).find((c) => c.externalCustomerId === customerId);
 
   if (!customer) {
     customer = {
@@ -148,7 +148,7 @@ function ingestPaymentFailed(
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
-    txn.saveCustomer(customer);
+    await txn.saveCustomer(customer);
   }
 
   const payment: Payment = {
@@ -168,12 +168,12 @@ function ingestPaymentFailed(
     updatedAt: new Date().toISOString(),
   };
 
-  txn.savePayment(payment);
+  await txn.savePayment(payment);
 
-  const recoveryCase = orchestrateRecoveryCase(payment, customer, txn.getPolicy());
-  txn.saveCase(recoveryCase);
+  const recoveryCase = orchestrateRecoveryCase(payment, customer, await txn.getPolicy());
+  await txn.saveCase(recoveryCase);
 
-  txn.addAuditLog(
+  await txn.addAuditLog(
     createAuditLog(
       'RECOVERY_CASE_CREATED',
       'RECOVERY_CASE',
@@ -190,14 +190,14 @@ function ingestPaymentFailed(
   };
 }
 
-function ingestPaymentSettled(
+async function ingestPaymentSettled(
   txn: Txn,
   details: ReturnType<typeof extractEventDetails>
-): IngestResult {
+): Promise<IngestResult> {
   const matchPaymentId = details.paymentId;
   const matchLinkId = details.paymentLinkId;
 
-  const targetCase = txn.getCases().find(
+  const targetCase = (await txn.getCases()).find(
     (c) =>
       (matchPaymentId &&
         (c.paymentId === matchPaymentId || c.payment.externalPaymentId === matchPaymentId)) ||
@@ -218,9 +218,9 @@ function ingestPaymentSettled(
   targetCase.actualRecoveredAmount = recoveredAmount;
   targetCase.updatedAt = new Date().toISOString();
 
-  txn.saveCase(targetCase);
+  await txn.saveCase(targetCase);
 
-  txn.recordStrategyOutcome({
+  await txn.recordStrategyOutcome({
     id: `out_${Date.now()}`,
     recoveryCaseId: targetCase.id,
     strategy: targetCase.strategy.recommendedAction,
@@ -232,7 +232,7 @@ function ingestPaymentSettled(
     createdAt: new Date().toISOString(),
   });
 
-  txn.addAuditLog(
+  await txn.addAuditLog(
     createAuditLog(
       'RECOVERY_SETTLED',
       'RECOVERY_CASE',

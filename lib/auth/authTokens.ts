@@ -25,17 +25,18 @@ function nowIso(): string {
 }
 
 /** Creates a new token for the user, invalidating older unused ones of the same kind. */
-export function createAuthToken(
+export async function createAuthToken(
   userId: string,
   kind: AuthTokenKind,
   ttlMs: number
-): { token: string; expiresAt: string } {
+): Promise<{ token: string; expiresAt: string }> {
   const token = randomBytes(32).toString('base64url');
   const expiresAt = new Date(Date.now() + ttlMs).toISOString();
-  const db = getDatabase();
+  const db = await getDatabase();
 
   // One live token per user+kind keeps inboxes and the table tidy.
-  db.delete(schema.authTokens)
+  await db
+    .delete(schema.authTokens)
     .where(
       and(
         eq(schema.authTokens.userId, userId),
@@ -45,7 +46,8 @@ export function createAuthToken(
     )
     .run();
 
-  db.insert(schema.authTokens)
+  await db
+    .insert(schema.authTokens)
     .values({
       id: `at_${randomBytes(12).toString('hex')}`,
       userId,
@@ -64,11 +66,14 @@ export function createAuthToken(
  * Atomically consumes a token. Returns the owning user id when the token
  * exists, is of the expected kind, is unexpired and unused — otherwise null.
  */
-export function consumeAuthToken(token: string, kind: AuthTokenKind): string | null {
-  const db = getDatabase();
+export async function consumeAuthToken(
+  token: string,
+  kind: AuthTokenKind
+): Promise<string | null> {
+  const db = await getDatabase();
   const hash = sha256(token);
 
-  const row = db
+  const row = await db
     .update(schema.authTokens)
     .set({ usedAt: nowIso() })
     .where(

@@ -43,7 +43,7 @@ export async function POST(
     const environment = readEnvironment(req);
     const store = getStore(auth.organizationId, environment);
 
-    const targetCase = store.getCaseById((await params).id);
+    const targetCase = await store.getCaseById((await params).id);
     if (!targetCase) {
       return NextResponse.json({ error: 'Case not found' }, { status: 404 });
     }
@@ -64,7 +64,7 @@ export async function POST(
     };
     targetCase.updatedAt = new Date().toISOString();
 
-    store.saveCase(targetCase);
+    await store.saveCase(targetCase);
 
     return NextResponse.json({ success: true, case: targetCase });
   } catch (err) {

@@ -4,7 +4,7 @@
 > *Built for the Razorpay Buildathon — Track 3: AI Revenue Recovery.*
 
 [![CI](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml/badge.svg)](https://github.com/bharathjilkapalli-rgb/revenue-recovery-brain/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/badge/tests-106%20passing-brightgreen?style=for-the-badge)](#-quality-gates)
+[![Tests](https://img.shields.io/badge/tests-109%20passing-brightgreen?style=for-the-badge)](#-quality-gates)
 [![Next.js](https://img.shields.io/badge/Next.js-16-black?style=for-the-badge&logo=next.js)](https://nextjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.7-blue?style=for-the-badge&logo=typescript)](https://www.typescriptlang.org/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind-3.4-38bdf8?style=for-the-badge&logo=tailwindcss)](https://tailwindcss.com/)
@@ -134,10 +134,34 @@ database is never touched.
 
 ---
 
-## 🐳 Deployment
+## 🚀 Deployment
 
-The app ships as a production container built on Next.js **standalone output**
-(`.next/standalone` — only the traced server and dependencies are copied):
+The app has **two deployment targets**, both first-class (the database driver picks the
+right one from environment variables — see `lib/db/client.ts`):
+
+### Vercel + Turso (recommended)
+
+Vercel's function filesystem is read-only and ephemeral, so the app connects to a **hosted
+libsql database (Turso)** instead of a local file:
+
+1. Create a free database: [Vercel Marketplace → Turso](https://vercel.com/marketplace/tursocloud/database)
+   or `turso db create recovery-brain` (https://turso.tech)
+2. Import this repo in Vercel (framework auto-detected: Next.js)
+3. Set three variables:
+
+   | Variable | Value |
+   | --- | --- |
+   | `TURSO_DATABASE_URL` | `libsql://<db-name>-<org>.turso.io` |
+   | `TURSO_AUTH_TOKEN` | token from `turso db tokens create <db-name>` |
+   | `SESSION_SECRET` | ≥ 32 random chars — `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` |
+
+Migrations run automatically on first boot; the first request seeds the demo workspace.
+
+### Docker (Railway, Render, Fly.io)
+
+The app also ships as a production container built on Next.js **standalone output**
+(`.next/standalone` — only the traced server and dependencies are copied), using a local
+SQLite file on a mounted volume:
 
 ```bash
 docker build -t revenue-recovery-brain .
@@ -150,13 +174,10 @@ docker run -p 3000:3000 \
 | Concern | Where it lands |
 | --- | --- |
 | Session signing | `SESSION_SECRET` (≥ 32 chars) — **required**, the app refuses to serve without it |
-| Persistence | `DATABASE_PATH=/data/recovery-brain.sqlite` (image default) — mount a **volume at `/data`** |
+| Persistence | Turso when `TURSO_DATABASE_URL` is set; otherwise `DATABASE_PATH=/data/recovery-brain.sqlite` (image default) — mount a **volume at `/data`** |
 | Demo data | `SEED_DEMO_DATA=true` seeds the founder login + TEST sandbox on first boot |
 | Email | `EMAIL_PROVIDER=console` (links land in the server log); set `resend` + `RESEND_API_KEY` for real delivery |
 | Health | `GET /api/health` — 200 when the DB is open and migrations are current (used by the Docker `HEALTHCHECK`) |
-
-Any Dockerfile-based platform works (Railway, Render, Fly.io): point it at this repo, mount a
-volume at `/data`, and set the variables above.
 
 ---
 

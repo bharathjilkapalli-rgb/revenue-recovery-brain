@@ -22,12 +22,13 @@ export async function DELETE(
     }
 
     const { id } = await params;
-    const result = getDatabase()
+    const db = await getDatabase();
+    const result = await db
       .delete(schema.sessions)
       .where(and(eq(schema.sessions.id, id), eq(schema.sessions.userId, auth.userId)))
       .run();
 
-    if (result.changes === 0) {
+    if (result.rowsAffected === 0) {
       return NextResponse.json({ error: 'Session not found.' }, { status: 404 });
     }
 

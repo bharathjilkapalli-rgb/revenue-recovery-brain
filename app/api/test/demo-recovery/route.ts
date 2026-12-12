@@ -25,7 +25,7 @@ export async function POST(req: NextRequest) {
     const store = getStore(auth.organizationId, 'TEST');
 
     const targetCase =
-      (caseId ? store.getCaseById(caseId) : null) ?? store.getCases()[0];
+      (caseId ? await store.getCaseById(caseId) : null) ?? (await store.getCases())[0];
     if (!targetCase) {
       return NextResponse.json({ error: 'Demo case not found' }, { status: 404 });
     }
@@ -42,9 +42,9 @@ export async function POST(req: NextRequest) {
     targetCase.actualRecoveredAmount = targetCase.payment.amount;
     targetCase.updatedAt = new Date().toISOString();
 
-    store.saveCase(targetCase);
+    await store.saveCase(targetCase);
 
-    store.recordStrategyOutcome({
+    await store.recordStrategyOutcome({
       id: `out_demo_${Date.now()}`,
       recoveryCaseId: targetCase.id,
       strategy: targetCase.strategy.recommendedAction,
@@ -56,7 +56,7 @@ export async function POST(req: NextRequest) {
       createdAt: new Date().toISOString(),
     });
 
-    store.addAuditLog(
+    await store.addAuditLog(
       createAuditLog(
         'DEMO_RECOVERY_COMPLETED',
         'RECOVERY_CASE',

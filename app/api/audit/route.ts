@@ -15,7 +15,7 @@ export async function GET(req: NextRequest) {
     const limit = limitRaw ? Math.min(500, Math.max(1, Number(limitRaw) || 500)) : 500;
 
     const store = getStore(auth.organizationId, environment);
-    const { logs, total } = store.getAuditLogs(limit);
+    const { logs, total } = await store.getAuditLogs(limit);
 
     return NextResponse.json({
       environment,
@@ -55,7 +55,7 @@ export async function POST(req: NextRequest) {
       'MERCHANT_USER',
       auth.userId
     );
-    store.addAuditLog(log);
+    await store.addAuditLog(log);
 
     return NextResponse.json({ ok: true, log });
   } catch (err) {

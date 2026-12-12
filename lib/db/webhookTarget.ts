@@ -40,14 +40,14 @@ function fallbackOrganization(organizations: Organization[]): Organization | nul
  *
  * Returns null when nothing matches, which the route turns into a 401.
  */
-export function resolveWebhookTarget(
+export async function resolveWebhookTarget(
   rawBody: string,
   signature: string
-): WebhookTarget | null {
-  const db = getDatabase();
-  bootstrapOnce(db);
+): Promise<WebhookTarget | null> {
+  const db = await getDatabase();
+  await bootstrapOnce(db);
 
-  const organizations = db.select().from(schema.organizations).all();
+  const organizations = await db.select().from(schema.organizations).all();
 
   for (const organization of organizations) {
     if (organization.razorpayWebhookSecret && verifySignature(rawBody, signature, organization.razorpayWebhookSecret)) {

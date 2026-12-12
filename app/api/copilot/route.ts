@@ -24,8 +24,8 @@ export async function POST(req: NextRequest) {
     const environment = rawEnv.toUpperCase() === 'LIVE' ? 'LIVE' : 'TEST';
 
     const store = getStore(auth.organizationId, environment);
-    const metrics = store.getMetrics();
-    const cases = store.getCases();
+    const metrics = await store.getMetrics();
+    const cases = await store.getCases();
     const activeCases = cases.filter(
       (c) => c.status !== 'RECOVERED' && c.status !== 'NON_RECOVERABLE'
     );

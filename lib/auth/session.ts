@@ -45,14 +45,15 @@ export async function createSession(
   userId: string,
   organizationId: string
 ): Promise<{ token: string; expiresAt: number }> {
-  const db = getDatabase();
-  bootstrapOnce(db);
+  const db = await getDatabase();
+  await bootstrapOnce(db);
 
   const sessionId = `ses_${randomUUID().replace(/-/g, '')}`;
   const expiresAt = Date.now() + SESSION_TTL_MS;
   const token = await signSessionToken(sessionId, expiresAt);
 
-  db.insert(schema.sessions)
+  await db
+    .insert(schema.sessions)
     .values({
       id: sessionId,
       tokenHash: await sha256Hex(token),
@@ -76,47 +77,55 @@ export async function loadSession(
   token: string,
   claims: SessionClaims
 ): Promise<AuthContext | null> {
-  const db = getDatabase();
-  bootstrapOnce(db);
+  const db = await getDatabase();
+  await bootstrapOnce(db);
 
-  const session = db
-    .select()
-    .from(schema.sessions)
-    .where(eq(schema.sessions.tokenHash, await sha256Hex(token)))
-    .limit(1)
-    .all()[0];
+  const session = (
+    await db
+      .select()
+      .from(schema.sessions)
+      .where(eq(schema.sessions.tokenHash, await sha256Hex(token)))
+      .limit(1)
+      .all()
+  )[0];
 
   if (!session) return null;
   if (session.id !== claims.sessionId) return null;
   if (new Date(session.expiresAt).getTime() <= Date.now()) return null;
 
-  const user = db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, session.userId))
-    .limit(1)
-    .all()[0];
+  const user = (
+    await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.id, session.userId))
+      .limit(1)
+      .all()
+  )[0];
   if (!user) return null;
 
-  const membership = db
-    .select()
-    .from(schema.memberships)
-    .where(
-      and(
-        eq(schema.memberships.userId, session.userId),
-        eq(schema.memberships.organizationId, session.organizationId)
+  const membership = (
+    await db
+      .select()
+      .from(schema.memberships)
+      .where(
+        and(
+          eq(schema.memberships.userId, session.userId),
+          eq(schema.memberships.organizationId, session.organizationId)
+        )
       )
-    )
-    .limit(1)
-    .all()[0];
+      .limit(1)
+      .all()
+  )[0];
   if (!membership) return null;
 
-  const organization = db
-    .select()
-    .from(schema.organizations)
-    .where(eq(schema.organizations.id, session.organizationId))
-    .limit(1)
-    .all()[0];
+  const organization = (
+    await db
+      .select()
+      .from(schema.organizations)
+      .where(eq(schema.organizations.id, session.organizationId))
+      .limit(1)
+      .all()
+  )[0];
   if (!organization) return null;
 
   return {
@@ -130,11 +139,9 @@ export async function loadSession(
 }
 
 export async function destroySession(token: string): Promise<void> {
-  const db = getDatabase();
+  const db = await getDatabase();
   const tokenHash = await sha256Hex(token);
-  db.delete(schema.sessions)
-    .where(eq(schema.sessions.tokenHash, tokenHash))
-    .run();
+  await db.delete(schema.sessions).where(eq(schema.sessions.tokenHash, tokenHash)).run();
 }
 
 // ---------------------------------------------------------------------------
@@ -145,24 +152,28 @@ export async function authenticate(
   email: string,
   password: string
 ): Promise<{ userId: string; organizationId: string; role: MemberRole } | null> {
-  const db = getDatabase();
-  bootstrapOnce(db);
+  const db = await getDatabase();
+  await bootstrapOnce(db);
 
-  const user = db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.email, email.trim().toLowerCase()))
-    .limit(1)
-    .all()[0];
+  const user = (
+    await db
+      .select()
+      .from(schema.users)
+      .where(eq(schema.users.email, email.trim().toLowerCase()))
+      .limit(1)
+      .all()
+  )[0];
 
   if (!user || !verifyPassword(password, user.passwordHash)) return null;
 
-  const membership = db
-    .select()
-    .from(schema.memberships)
-    .where(eq(schema.memberships.userId, user.id))
-    .limit(1)
-    .all()[0];
+  const membership = (
+    await db
+      .select()
+      .from(schema.memberships)
+      .where(eq(schema.memberships.userId, user.id))
+      .limit(1)
+      .all()
+  )[0];
 
   if (!membership) return null;
 
@@ -184,20 +195,22 @@ export interface RegisterInput {
 export async function registerUser(
   input: RegisterInput
 ): Promise<{ userId: string; organizationId: string; role: MemberRole }> {
-  const db = getDatabase();
-  bootstrapOnce(db);
+  const db = await getDatabase();
+  await bootstrapOnce(db);
 
   const email = input.email.trim().toLowerCase();
   if (!isPasswordAcceptable(input.password)) {
     throw new AuthError('Password must be between 8 and 128 characters.', 'WEAK_PASSWORD');
   }
 
-  const existing = db
-    .select({ id: schema.users.id })
-    .from(schema.users)
-    .where(eq(schema.users.email, email))
-    .limit(1)
-    .all()[0];
+  const existing = (
+    await db
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(eq(schema.users.email, email))
+      .limit(1)
+      .all()
+  )[0];
   if (existing) {
     throw new AuthError('An account with this email already exists.', 'EMAIL_TAKEN');
   }
@@ -205,10 +218,11 @@ export async function registerUser(
   const now = nowIso();
   const userId = `usr_${randomUUID().replace(/-/g, '')}`;
   const organizationId = `org_${randomUUID().replace(/-/g, '')}`;
-  const slug = uniqueSlug(input.organizationName);
+  const slug = await uniqueSlug(input.organizationName);
 
-  db.transaction(() => {
-    db.insert(schema.organizations)
+  await db.transaction(async (tx) => {
+    await tx
+      .insert(schema.organizations)
       .values({
         id: organizationId,
         name: input.organizationName.trim() || 'My Workspace',
@@ -219,7 +233,8 @@ export async function registerUser(
       })
       .run();
 
-    db.insert(schema.users)
+    await tx
+      .insert(schema.users)
       .values({
         id: userId,
         email,
@@ -230,7 +245,8 @@ export async function registerUser(
       })
       .run();
 
-    db.insert(schema.memberships)
+    await tx
+      .insert(schema.memberships)
       .values({
         id: `mem_${randomUUID().replace(/-/g, '')}`,
         userId,
@@ -240,9 +256,10 @@ export async function registerUser(
       })
       .run();
 
-    // Merchant rows, guardrail policy and the TEST sandbox dataset.
-    createWorkspaceScaffolding(
-      db,
+    // Merchant rows, guardrail policy and the TEST sandbox dataset — issued on
+    // `tx` so they commit (or roll back) with the rest of the registration.
+    await createWorkspaceScaffolding(
+      tx,
       organizationId,
       input.organizationName.trim() || 'My Workspace'
     );
@@ -251,8 +268,8 @@ export async function registerUser(
   return { userId, organizationId, role: 'owner' };
 }
 
-function uniqueSlug(name: string): string {
-  const db = getDatabase();
+async function uniqueSlug(name: string): Promise<string> {
+  const db = await getDatabase();
   const base =
     name
       .toLowerCase()
@@ -262,12 +279,14 @@ function uniqueSlug(name: string): string {
 
   let candidate = base;
   for (let attempt = 0; attempt < 25; attempt += 1) {
-    const taken = db
-      .select({ id: schema.organizations.id })
-      .from(schema.organizations)
-      .where(eq(schema.organizations.slug, candidate))
-      .limit(1)
-      .all()[0];
+    const taken = (
+      await db
+        .select({ id: schema.organizations.id })
+        .from(schema.organizations)
+        .where(eq(schema.organizations.slug, candidate))
+        .limit(1)
+        .all()
+    )[0];
     if (!taken) return candidate;
     candidate = `${base}-${randomUUID().slice(0, 6)}`;
   }

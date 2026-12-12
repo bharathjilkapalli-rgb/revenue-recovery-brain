@@ -120,16 +120,16 @@ describe('Razorpay webhook ingestion', () => {
     const firstBody = await first.json();
     expect(firstBody.action).toBe('CASE_CREATED');
     expect(firstBody.caseId).toBeTruthy();
-    expect(store.getCases().length).toBe(1);
+    expect((await store.getCases()).length).toBe(1);
 
     // Razorpay redelivers the same event — must not create a second case.
     const second = await webhook(webhookRequest(raw, sign(raw, SECRET)));
     expect(second.status).toBe(200);
     expect((await second.json()).status).toBe('ALREADY_PROCESSED');
-    expect(store.getCases().length).toBe(1);
+    expect((await store.getCases()).length).toBe(1);
 
     // ...and the webhook table recorded both deliveries.
-    const events = db().select().from(schema.webhookEvents).all();
+    const events = await (await db()).select().from(schema.webhookEvents).all();
     expect(events.length).toBe(1);
   });
 
@@ -140,19 +140,19 @@ describe('Razorpay webhook ingestion', () => {
 
     const failed = failedPayload('pay_wh_settle_1');
     await webhook(webhookRequest(failed, sign(failed, SECRET)));
-    expect(store.getCases().length).toBe(1);
+    expect((await store.getCases()).length).toBe(1);
 
     const captured = capturedPayload('pay_wh_settle_1');
     const res = await webhook(webhookRequest(captured, sign(captured, SECRET)));
     expect(res.status).toBe(200);
     expect((await res.json()).action).toBe('CASE_SETTLED');
 
-    const settled = store.getCases()[0];
+    const settled = (await store.getCases())[0];
     expect(settled.status).toBe('RECOVERED');
     expect(settled.actualRecoveredAmount).toBe(4999);
 
     // Learning loop received the outcome.
-    expect(store.getStrategyPerformance().some((s) => s.totalCases >= 1)).toBe(true);
+    expect((await store.getStrategyPerformance()).some((s) => s.totalCases >= 1)).toBe(true);
   });
 
   it('routes webhooks to the organisation that owns the signing secret', async () => {
@@ -173,7 +173,7 @@ describe('Razorpay webhook ingestion', () => {
     const orgB = (await resB.json()).organizationId as string;
 
     // Only org B has a stored webhook secret.
-    db()
+    await (await db())
       .update(schema.organizations)
       .set({ razorpayWebhookSecret: 'whsec_owned_by_b' })
       .where(eq(schema.organizations.id, orgB))
@@ -184,8 +184,8 @@ describe('Razorpay webhook ingestion', () => {
     expect(res.status).toBe(200);
     expect((await res.json()).action).toBe('CASE_CREATED');
 
-    expect(getStore(orgB, 'TEST').getCases().length).toBe(1);
-    expect(getStore(orgA, 'TEST').getCases().length).toBe(0);
+    expect((await getStore(orgB, 'TEST').getCases()).length).toBe(1);
+    expect((await getStore(orgA, 'TEST').getCases()).length).toBe(0);
   });
 
   it('honours the unsigned dev bypass in TEST only', async () => {
@@ -195,13 +195,13 @@ describe('Razorpay webhook ingestion', () => {
 
     const testRes = await webhook(webhookRequest(failedPayload('pay_wh_insecure_1')));
     expect(testRes.status).toBe(200);
-    expect(getStore(organizationId, 'TEST').getCases().length).toBe(1);
+    expect((await getStore(organizationId, 'TEST').getCases()).length).toBe(1);
 
     process.env.RAZORPAY_MODE = 'LIVE';
     try {
       const liveRes = await webhook(webhookRequest(failedPayload('pay_wh_insecure_2')));
       expect(liveRes.status).toBe(401);
-      expect(getStore(organizationId, 'LIVE').getCases().length).toBe(0);
+      expect((await getStore(organizationId, 'LIVE').getCases()).length).toBe(0);
     } finally {
       process.env.RAZORPAY_MODE = 'TEST';
     }

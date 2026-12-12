@@ -36,7 +36,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const userId = consumeAuthToken(body.data.token, 'PASSWORD_RESET');
+    const userId = await consumeAuthToken(body.data.token, 'PASSWORD_RESET');
     if (!userId) {
       return NextResponse.json(
         { error: 'This reset link is invalid or has expired.' },
@@ -44,17 +44,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDatabase();
+    const db = await getDatabase();
     const now = new Date().toISOString();
-    db.update(schema.users)
+    await db
+      .update(schema.users)
       .set({ passwordHash: hashPassword(body.data.password), updatedAt: now })
       .where(eq(schema.users.id, userId))
       .run();
 
     // Evict every session — the account is under recovery.
-    const revoked = db.delete(schema.sessions).where(eq(schema.sessions.userId, userId)).run();
+    const revoked = await db
+      .delete(schema.sessions)
+      .where(eq(schema.sessions.userId, userId))
+      .run();
 
-    log.info('auth.password_reset_completed', { userId, revokedSessions: revoked.changes });
+    log.info('auth.password_reset_completed', { userId, revokedSessions: revoked.rowsAffected });
     return NextResponse.json({ ok: true });
   } catch (err) {
     return serverError(err);

@@ -22,13 +22,11 @@ export async function POST(req: NextRequest) {
     const environment = readEnvironment(req);
     const store = getStore(auth.organizationId, environment);
 
-    const eligible = store
-      .getCases()
-      .filter(
-        (c) =>
-          c.status === 'RECOVERY_READY' &&
-          c.prediction.recoveryProbability >= MIN_PROBABILITY
-      );
+    const eligible = (await store.getCases()).filter(
+      (c) =>
+        c.status === 'RECOVERY_READY' &&
+        c.prediction.recoveryProbability >= MIN_PROBABILITY
+    );
 
     const dispatched: string[] = [];
 
@@ -46,11 +44,11 @@ export async function POST(req: NextRequest) {
       targetCase.status = 'PENDING_CUSTOMER_ACTION';
       targetCase.updatedAt = new Date().toISOString();
 
-      store.saveCase(targetCase);
+      await store.saveCase(targetCase);
       dispatched.push(targetCase.id);
     }
 
-    store.addAuditLog(
+    await store.addAuditLog(
       createAuditLog(
         'BULK_RECOVERY_DISPATCHED',
         'RECOVERY_CASE',

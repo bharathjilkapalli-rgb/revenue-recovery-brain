@@ -13,7 +13,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: 'Authentication required.' }, { status: 401 });
     }
 
-    const rows = getDatabase()
+    const db = await getDatabase();
+    const rows = await db
       .select({
         id: schema.sessions.id,
         createdAt: schema.sessions.createdAt,

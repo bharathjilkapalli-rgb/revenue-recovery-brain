@@ -1,20 +1,11 @@
 import type { AppDatabase } from './client';
 import { ensureSeeded } from './seed';
 
-const globalForSeed = globalThis as unknown as { __rrbSeeded?: boolean };
+const globalForSeed = globalThis as unknown as { __rrbSeedPromise?: Promise<void> };
 
-/**
- * Runs the idempotent demo bootstrap once per process.
- *
- * Called by both the repository layer and the auth layer so that a freshly
- * created database is usable no matter which endpoint is hit first.
- */
-export function bootstrapOnce(db: AppDatabase): void {
-  if (globalForSeed.__rrbSeeded) return;
-  globalForSeed.__rrbSeeded = true;
-
+async function runSeed(db: AppDatabase): Promise<void> {
   try {
-    const result = ensureSeeded(db);
+    const result = await ensureSeeded(db);
     if (result?.seeded) {
       console.log(
         `\n  ✅ Demo workspace seeded.\n` +
@@ -30,10 +21,25 @@ export function bootstrapOnce(db: AppDatabase): void {
 }
 
 /**
- * Clears the once-per-process bootstrap flag so the next `bootstrapOnce`
+ * Runs the idempotent demo bootstrap once per process.
+ *
+ * Called by both the repository layer and the auth layer so that a freshly
+ * created database is usable no matter which endpoint is hit first. The
+ * result is cached as a promise: concurrent first requests await the same
+ * seed instead of racing two of them.
+ */
+export function bootstrapOnce(db: AppDatabase): Promise<void> {
+  if (!globalForSeed.__rrbSeedPromise) {
+    globalForSeed.__rrbSeedPromise = runSeed(db);
+  }
+  return globalForSeed.__rrbSeedPromise;
+}
+
+/**
+ * Clears the once-per-process bootstrap cache so the next `bootstrapOnce`
  * re-evaluates the (possibly new) database. Test suites need this when they
  * swap in a fresh file; production never calls it.
  */
 export function resetBootstrapCache(): void {
-  globalForSeed.__rrbSeeded = undefined;
+  globalForSeed.__rrbSeedPromise = undefined;
 }

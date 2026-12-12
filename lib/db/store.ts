@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, or, sql, type SQL } from 'drizzle-orm';
 import * as schema from './schema';
-import { getDatabase, type AppDatabase } from './client';
+import { getDatabase, txStorage, type DbHandle } from './client';
 import { bootstrapOnce } from './bootstrap';
 import {
   AppEnvironment,
@@ -20,11 +20,6 @@ import {
   WebhookEventRecord,
 } from '@/types';
 
-declare global {
-  // Tracks transaction nesting depth across the single synchronous connection.
-  var __rrbTxDepth: number | undefined;
-}
-
 /**
  * Repository layer.
  *
@@ -32,9 +27,9 @@ declare global {
  * what makes this multi-tenant: a request can never read or write another
  * organisation's rows because the scope is bound at construction time.
  *
- * better-sqlite3 is a synchronous driver, so these methods are synchronous.
- * That also lets callers wrap several operations in one ACID transaction via
- * `runInTransaction` — important for webhook idempotency.
+ * The driver (libsql — local file or hosted Turso) is asynchronous, so every
+ * method returns a promise. Callers wrap several operations in one ACID
+ * transaction via `runInTransaction` — important for webhook idempotency.
  */
 
 type CaseRow = typeof schema.recoveryCases.$inferSelect;
@@ -115,9 +110,18 @@ export class RecoveryStore {
     private readonly environment: AppEnvironment
   ) {}
 
-  private get db(): AppDatabase {
-    const db = getDatabase();
-    bootstrapOnce(db);
+  /**
+   * The handle every query issues on.
+   *
+   * Inside `runInTransaction` the AsyncLocalStorage scope yields the open
+   * transaction, so nested statements join it; otherwise this is the shared
+   * connection (opened, migrated and seeded on first use).
+   */
+  private async db(): Promise<DbHandle> {
+    const active = txStorage.getStore();
+    if (active) return active;
+    const db = await getDatabase();
+    await bootstrapOnce(db);
     return db;
   }
 
@@ -129,42 +133,43 @@ export class RecoveryStore {
   }
 
   /**
-   * Runs `fn` inside a single SQLite transaction (rollback on throw).
+   * Runs `fn` inside a single database transaction (rollback on throw).
    *
    * Re-entrant: nested calls join the outer transaction instead of opening a
    * second one, so `saveCase` can be used standalone or as part of a larger
-   * atomic unit (webhook ingestion) without savepoint support assumptions.
+   * atomic unit (webhook ingestion). The active transaction is carried in an
+   * AsyncLocalStorage scope, which stays correct when concurrent requests
+   * interleave — a plain depth counter would leak one request's transaction
+   * into another's.
    */
-  runInTransaction<T>(fn: (store: RecoveryStore) => T): T {
-    const depth = (globalThis.__rrbTxDepth ?? 0) as number;
-    if (depth > 0) {
-      return fn(this);
-    }
+  async runInTransaction<T>(fn: (store: RecoveryStore) => T | Promise<T>): Promise<T> {
+    const active = txStorage.getStore();
+    if (active) return await fn(this);
 
-    globalThis.__rrbTxDepth = depth + 1;
-    try {
-      return this.db.transaction(() => fn(this));
-    } finally {
-      globalThis.__rrbTxDepth = depth;
-    }
+    const db = await getDatabase();
+    await bootstrapOnce(db);
+    return db.transaction(async (tx) => txStorage.run(tx, async () => fn(this)));
   }
 
   // -------------------------------------------------------------------------
   // Merchant
   // -------------------------------------------------------------------------
 
-  getMerchant(): Merchant | null {
-    const row = this.db
-      .select()
-      .from(schema.merchants)
-      .where(
-        condition(
-          eq(schema.merchants.organizationId, this.organizationId),
-          eq(schema.merchants.environment, this.environment)
+  async getMerchant(): Promise<Merchant | null> {
+    const db = await this.db();
+    const row = (
+      await db
+        .select()
+        .from(schema.merchants)
+        .where(
+          condition(
+            eq(schema.merchants.organizationId, this.organizationId),
+            eq(schema.merchants.environment, this.environment)
+          )
         )
-      )
-      .limit(1)
-      .all()[0];
+        .limit(1)
+        .all()
+    )[0];
 
     if (!row) return null;
     return {
@@ -180,8 +185,9 @@ export class RecoveryStore {
     };
   }
 
-  touchWebhookReceived(): void {
-    this.db
+  async touchWebhookReceived(): Promise<void> {
+    const db = await this.db();
+    await db
       .update(schema.merchants)
       .set({
         webhookConfigured: true,
@@ -201,8 +207,9 @@ export class RecoveryStore {
   // Customers & payments
   // -------------------------------------------------------------------------
 
-  getCustomers(): Customer[] {
-    return this.db
+  async getCustomers(): Promise<Customer[]> {
+    const db = await this.db();
+    const rows = await db
       .select()
       .from(schema.customers)
       .where(
@@ -211,11 +218,12 @@ export class RecoveryStore {
           eq(schema.customers.environment, this.environment)
         )
       )
-      .all()
-      .map(toCustomer);
+      .all();
+    return rows.map(toCustomer);
   }
 
-  saveCustomer(customer: Customer): void {
+  async saveCustomer(customer: Customer): Promise<void> {
+    const db = await this.db();
     const scope = condition(
       eq(schema.customers.organizationId, this.organizationId),
       eq(schema.customers.environment, this.environment),
@@ -238,17 +246,19 @@ export class RecoveryStore {
       updatedAt: new Date().toISOString(),
     };
 
-    const existing = this.db
-      .select({ id: schema.customers.id })
-      .from(schema.customers)
-      .where(scope)
-      .limit(1)
-      .all()[0];
+    const existing = (
+      await db
+        .select({ id: schema.customers.id })
+        .from(schema.customers)
+        .where(scope)
+        .limit(1)
+        .all()
+    )[0];
 
     if (existing) {
-      this.db.update(schema.customers).set(fields).where(scope).run();
+      await db.update(schema.customers).set(fields).where(scope).run();
     } else {
-      this.db
+      await db
         .insert(schema.customers)
         .values({
           id: customer.id,
@@ -260,8 +270,9 @@ export class RecoveryStore {
     }
   }
 
-  getPayments(): Payment[] {
-    return this.db
+  async getPayments(): Promise<Payment[]> {
+    const db = await this.db();
+    const rows = await db
       .select()
       .from(schema.payments)
       .where(
@@ -270,11 +281,12 @@ export class RecoveryStore {
           eq(schema.payments.environment, this.environment)
         )
       )
-      .all()
-      .map(toPayment);
+      .all();
+    return rows.map(toPayment);
   }
 
-  savePayment(payment: Payment): void {
+  async savePayment(payment: Payment): Promise<void> {
+    const db = await this.db();
     const scope = condition(
       eq(schema.payments.organizationId, this.organizationId),
       eq(schema.payments.environment, this.environment),
@@ -299,17 +311,19 @@ export class RecoveryStore {
       updatedAt: new Date().toISOString(),
     };
 
-    const existing = this.db
-      .select({ id: schema.payments.id })
-      .from(schema.payments)
-      .where(scope)
-      .limit(1)
-      .all()[0];
+    const existing = (
+      await db
+        .select({ id: schema.payments.id })
+        .from(schema.payments)
+        .where(scope)
+        .limit(1)
+        .all()
+    )[0];
 
     if (existing) {
-      this.db.update(schema.payments).set(fields).where(scope).run();
+      await db.update(schema.payments).set(fields).where(scope).run();
     } else {
-      this.db
+      await db
         .insert(schema.payments)
         .values({
           id: payment.id,
@@ -325,8 +339,9 @@ export class RecoveryStore {
   // Recovery cases
   // -------------------------------------------------------------------------
 
-  getCases(status?: RecoveryCase['status']): RecoveryCase[] {
-    const rows = this.db
+  async getCases(status?: RecoveryCase['status']): Promise<RecoveryCase[]> {
+    const db = await this.db();
+    const rows = await db
       .select()
       .from(schema.recoveryCases)
       .where(
@@ -341,36 +356,41 @@ export class RecoveryStore {
     return this.hydrate(rows);
   }
 
-  getCaseById(id: string): RecoveryCase | null {
-    const row = this.db
-      .select()
-      .from(schema.recoveryCases)
-      .where(
-        condition(
-          eq(schema.recoveryCases.organizationId, this.organizationId),
-          eq(schema.recoveryCases.environment, this.environment),
-          or(
-            eq(schema.recoveryCases.id, id),
-            eq(schema.recoveryCases.paymentId, id)
+  async getCaseById(id: string): Promise<RecoveryCase | null> {
+    const db = await this.db();
+    const row = (
+      await db
+        .select()
+        .from(schema.recoveryCases)
+        .where(
+          condition(
+            eq(schema.recoveryCases.organizationId, this.organizationId),
+            eq(schema.recoveryCases.environment, this.environment),
+            or(
+              eq(schema.recoveryCases.id, id),
+              eq(schema.recoveryCases.paymentId, id)
+            )
           )
         )
-      )
-      .limit(1)
-      .all()[0];
+        .limit(1)
+        .all()
+    )[0];
 
     if (!row) return null;
-    return this.hydrate([row])[0] ?? null;
+    const hydrated = await this.hydrate([row]);
+    return hydrated[0] ?? null;
   }
 
   /**
    * Upserts the case together with its payment and customer, so the embedded
    * aggregate stays consistent with the relational rows it references.
    */
-  saveCase(caseObj: RecoveryCase): void {
-    this.runInTransaction((store) => {
-      store.saveCustomer(caseObj.customer);
-      store.savePayment(caseObj.payment);
+  async saveCase(caseObj: RecoveryCase): Promise<void> {
+    await this.runInTransaction(async (store) => {
+      await store.saveCustomer(caseObj.customer);
+      await store.savePayment(caseObj.payment);
 
+      const db = await store.db();
       const scope = condition(
         eq(schema.recoveryCases.organizationId, this.organizationId),
         eq(schema.recoveryCases.environment, this.environment),
@@ -392,17 +412,19 @@ export class RecoveryStore {
         updatedAt: new Date().toISOString(),
       };
 
-      const existing = this.db
-        .select({ id: schema.recoveryCases.id })
-        .from(schema.recoveryCases)
-        .where(scope)
-        .limit(1)
-        .all()[0];
+      const existing = (
+        await db
+          .select({ id: schema.recoveryCases.id })
+          .from(schema.recoveryCases)
+          .where(scope)
+          .limit(1)
+          .all()
+      )[0];
 
       if (existing) {
-        this.db.update(schema.recoveryCases).set(fields).where(scope).run();
+        await db.update(schema.recoveryCases).set(fields).where(scope).run();
       } else {
-        this.db
+        await db
           .insert(schema.recoveryCases)
           .values({
             id: caseObj.id,
@@ -419,13 +441,14 @@ export class RecoveryStore {
   }
 
   /** Left-joins the payment and customer documents onto each case row. */
-  private hydrate(rows: CaseRow[]): RecoveryCase[] {
+  private async hydrate(rows: CaseRow[]): Promise<RecoveryCase[]> {
     if (rows.length === 0) return [];
 
+    const db = await this.db();
     const paymentIds = [...new Set(rows.map((r) => r.paymentId))];
     const customerIds = [...new Set(rows.map((r) => r.customerId))];
 
-    const paymentRows = this.db
+    const paymentRows = await db
       .select()
       .from(schema.payments)
       .where(
@@ -436,7 +459,7 @@ export class RecoveryStore {
       )
       .all();
 
-    const customerRows = this.db
+    const customerRows = await db
       .select()
       .from(schema.customers)
       .where(
@@ -486,41 +509,44 @@ export class RecoveryStore {
   // Merchant policy
   // -------------------------------------------------------------------------
 
-  getPolicy(): MerchantPolicy {
-    const row = this.db
-      .select()
-      .from(schema.merchantPolicies)
-      .where(
-        condition(
-          eq(schema.merchantPolicies.organizationId, this.organizationId),
-          eq(schema.merchantPolicies.environment, this.environment)
+  async getPolicy(): Promise<MerchantPolicy> {
+    const db = await this.db();
+    const row = (
+      await db
+        .select()
+        .from(schema.merchantPolicies)
+        .where(
+          condition(
+            eq(schema.merchantPolicies.organizationId, this.organizationId),
+            eq(schema.merchantPolicies.environment, this.environment)
+          )
         )
-      )
-      .limit(1)
-      .all()[0];
+        .limit(1)
+        .all()
+    )[0];
 
     if (!row) {
       // A new organisation has no policy row yet — fall back to safe defaults.
       const fallback = this.defaultPolicy();
-      this.savePolicy(fallback);
+      await this.savePolicy(fallback);
       return fallback;
     }
     return toPolicy(row);
   }
 
-  updatePolicy(patch: Partial<MerchantPolicy>): MerchantPolicy {
-    const current = this.getPolicy();
+  async updatePolicy(patch: Partial<MerchantPolicy>): Promise<MerchantPolicy> {
+    const current = await this.getPolicy();
     const next: MerchantPolicy = {
       ...current,
       ...patch,
       id: current.id,
       updatedAt: new Date().toISOString(),
     };
-    this.savePolicy(next);
+    await this.savePolicy(next);
     return next;
   }
 
-  private savePolicy(policy: MerchantPolicy): void {
+  private async savePolicy(policy: MerchantPolicy): Promise<void> {
     const values = {
       maximumRetryAttempts: policy.maximumRetryAttempts,
       maximumContactAttempts: policy.maximumContactAttempts,
@@ -533,22 +559,25 @@ export class RecoveryStore {
       updatedAt: policy.updatedAt,
     };
 
+    const db = await this.db();
     const scope = condition(
       eq(schema.merchantPolicies.organizationId, this.organizationId),
       eq(schema.merchantPolicies.environment, this.environment)
     );
 
-    const existing = this.db
-      .select({ id: schema.merchantPolicies.id })
-      .from(schema.merchantPolicies)
-      .where(scope)
-      .limit(1)
-      .all()[0];
+    const existing = (
+      await db
+        .select({ id: schema.merchantPolicies.id })
+        .from(schema.merchantPolicies)
+        .where(scope)
+        .limit(1)
+        .all()
+    )[0];
 
     if (existing) {
-      this.db.update(schema.merchantPolicies).set(values).where(scope).run();
+      await db.update(schema.merchantPolicies).set(values).where(scope).run();
     } else {
-      this.db
+      await db
         .insert(schema.merchantPolicies)
         .values({
           id: `pol_${this.organizationId}_${this.environment}`.toLowerCase(),
@@ -586,8 +615,9 @@ export class RecoveryStore {
   // Strategy outcomes (learning loop)
   // -------------------------------------------------------------------------
 
-  recordStrategyOutcome(outcome: StrategyOutcomeRecord): void {
-    this.db
+  async recordStrategyOutcome(outcome: StrategyOutcomeRecord): Promise<void> {
+    const db = await this.db();
+    await db
       .insert(schema.strategyOutcomes)
       .values({
         id: outcome.id,
@@ -606,8 +636,9 @@ export class RecoveryStore {
       .run();
   }
 
-  getStrategyPerformance(): StrategyPerformanceStat[] {
-    const rows = this.db
+  async getStrategyPerformance(): Promise<StrategyPerformanceStat[]> {
+    const db = await this.db();
+    const rows = await db
       .select({
         strategy: schema.strategyOutcomes.strategy,
         totalCases: sql<number>`count(*)`,
@@ -655,7 +686,8 @@ export class RecoveryStore {
   // Metrics — aggregated in SQL so dashboards stay O(1) in hydration cost
   // -------------------------------------------------------------------------
 
-  getMetrics() {
+  async getMetrics() {
+    const db = await this.db();
     const isDemoData = this.environment === 'TEST';
 
     // `status` is ambiguous with payments.status after the join, so every
@@ -663,7 +695,7 @@ export class RecoveryStore {
     // constants, never user input.
     const ACTIVE = sql`not in ('RECOVERED', 'NON_RECOVERABLE')`;
 
-    const [agg] = this.db
+    const [agg] = await db
       .select({
         revenueAtRisk: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} then coalesce(${schema.payments.amount}, 0) else 0 end), 0)`,
         predictedRecoverable: sql<number>`coalesce(sum(case when ${schema.recoveryCases.status} ${ACTIVE} then ${schema.recoveryCases.expectedRecoveryValue} else 0 end), 0)`,
@@ -690,7 +722,7 @@ export class RecoveryStore {
       )
       .all();
 
-    const [paymentCount] = this.db
+    const [paymentCount] = await db
       .select({ n: sql<number>`count(*)` })
       .from(schema.payments)
       .where(
@@ -701,7 +733,7 @@ export class RecoveryStore {
       )
       .all();
 
-    const [outcomeCount] = this.db
+    const [outcomeCount] = await db
       .select({ n: sql<number>`count(*)` })
       .from(schema.strategyOutcomes)
       .where(
@@ -746,10 +778,10 @@ export class RecoveryStore {
     };
   }
 
-  getMetricExplainability(
+  async getMetricExplainability(
     metricKey: MetricExplainability['metricKey']
-  ): MetricExplainability {
-    const metrics = this.getMetrics();
+  ): Promise<MetricExplainability> {
+    const metrics = await this.getMetrics();
     const isDemoData = this.environment === 'TEST';
     const lastCalculatedAt = metrics.lastCalculatedAt;
 
@@ -826,8 +858,9 @@ export class RecoveryStore {
    * Claims an inbound webhook event. Returns false when the event has already
    * been recorded, which is how duplicate deliveries are rejected.
    */
-  recordWebhookEvent(event: WebhookEventRecord): boolean {
-    const info = this.db
+  async recordWebhookEvent(event: WebhookEventRecord): Promise<boolean> {
+    const db = await this.db();
+    const info = await db
       .insert(schema.webhookEvents)
       .values({
         id: event.id,
@@ -845,15 +878,17 @@ export class RecoveryStore {
       .onConflictDoNothing()
       .run();
 
-    return info.changes > 0;
+    // libsql reports `rowsAffected` (better-sqlite3 called it `changes`).
+    return info.rowsAffected > 0;
   }
 
   // -------------------------------------------------------------------------
   // Audit log
   // -------------------------------------------------------------------------
 
-  getAuditLogs(limit = 500): { logs: AuditLogRecord[]; total: number } {
-    const [countRow] = this.db
+  async getAuditLogs(limit = 500): Promise<{ logs: AuditLogRecord[]; total: number }> {
+    const db = await this.db();
+    const [countRow] = await db
       .select({ n: sql<number>`count(*)` })
       .from(schema.auditLogs)
       .where(
@@ -864,7 +899,7 @@ export class RecoveryStore {
       )
       .all();
 
-    const rows = this.db
+    const rows = await db
       .select()
       .from(schema.auditLogs)
       .where(
@@ -893,8 +928,9 @@ export class RecoveryStore {
     };
   }
 
-  addAuditLog(log: AuditLogRecord): void {
-    this.db
+  async addAuditLog(log: AuditLogRecord): Promise<void> {
+    const db = await this.db();
+    await db
       .insert(schema.auditLogs)
       .values({
         id: log.id,

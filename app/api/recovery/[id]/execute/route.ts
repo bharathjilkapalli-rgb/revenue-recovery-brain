@@ -37,7 +37,7 @@ export async function POST(
     }
 
     const store = getStore(auth.organizationId, environment);
-    const targetCase = store.getCaseById((await params).id);
+    const targetCase = await store.getCaseById((await params).id);
     if (!targetCase) {
       return NextResponse.json({ error: 'Case not found' }, { status: 404 });
     }
@@ -57,7 +57,7 @@ export async function POST(
     targetCase.status = body.immediateSettlement ? 'RECOVERED' : 'PENDING_CUSTOMER_ACTION';
     if (body.immediateSettlement) {
       targetCase.actualRecoveredAmount = targetCase.payment.amount;
-      store.recordStrategyOutcome({
+      await store.recordStrategyOutcome({
         id: `out_${Date.now()}_${Math.floor(1000 + Math.random() * 9000)}`,
         recoveryCaseId: targetCase.id,
         strategy: currentStrategy.recommendedAction,
@@ -71,9 +71,9 @@ export async function POST(
     }
     targetCase.updatedAt = new Date().toISOString();
 
-    store.saveCase(targetCase);
+    await store.saveCase(targetCase);
 
-    store.addAuditLog(
+    await store.addAuditLog(
       createAuditLog(
         'RECOVERY_ACTION_EXECUTED',
         'RECOVERY_CASE',

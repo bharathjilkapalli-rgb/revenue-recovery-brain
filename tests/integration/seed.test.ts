@@ -6,14 +6,14 @@ import * as schema from '@/lib/db/schema';
 import { ensureSeeded } from '@/lib/db/seed';
 import { authenticate, AuthError, registerUser } from '@/lib/auth/session';
 
-function counts() {
-  const database = db();
+async function counts() {
+  const database = await db();
   return {
-    organizations: database.select().from(schema.organizations).all().length,
-    users: database.select().from(schema.users).all().length,
-    cases: database.select().from(schema.recoveryCases).all().length,
-    merchants: database.select().from(schema.merchants).all().length,
-    policies: database.select().from(schema.merchantPolicies).all().length,
+    organizations: (await database.select().from(schema.organizations).all()).length,
+    users: (await database.select().from(schema.users).all()).length,
+    cases: (await database.select().from(schema.recoveryCases).all()).length,
+    merchants: (await database.select().from(schema.merchants).all()).length,
+    policies: (await database.select().from(schema.merchantPolicies).all()).length,
   };
 }
 
@@ -23,25 +23,25 @@ describe('first-boot demo seed', () => {
     process.env.SEED_DEMO_DATA = 'false';
   });
 
-  it('is disabled when SEED_DEMO_DATA=false', () => {
-    expect(ensureSeeded(db())).toBeNull();
-    expect(counts().organizations).toBe(0);
+  it('is disabled when SEED_DEMO_DATA=false', async () => {
+    expect(await ensureSeeded(await db())).toBeNull();
+    expect((await counts()).organizations).toBe(0);
   });
 
-  it('creates the demo workspace exactly once (idempotent)', () => {
+  it('creates the demo workspace exactly once (idempotent)', async () => {
     process.env.SEED_DEMO_DATA = 'true';
 
-    const first = ensureSeeded(db());
+    const first = await ensureSeeded(await db());
     expect(first?.seeded).toBe(true);
     expect(first?.demoUserEmail).toBe('founder@recoverybrain.in');
 
-    const afterFirst = counts();
+    const afterFirst = await counts();
     expect(afterFirst.organizations).toBe(1);
     expect(afterFirst.cases).toBe(6);
 
-    const second = ensureSeeded(db());
+    const second = await ensureSeeded(await db());
     expect(second).toBeNull();
-    expect(counts()).toEqual(afterFirst);
+    expect(await counts()).toEqual(afterFirst);
   });
 });
 
@@ -61,7 +61,7 @@ describe('workspace registration', () => {
 
     expect(result.role).toBe('owner');
 
-    const memberships = db()
+    const memberships = await (await db())
       .select()
       .from(schema.memberships)
       .where(eq(schema.memberships.organizationId, result.organizationId))
@@ -71,8 +71,8 @@ describe('workspace registration', () => {
     expect(memberships[0].userId).toBe(result.userId);
 
     // TEST + LIVE merchant rows and policy rows.
-    expect(counts().merchants).toBe(2);
-    expect(counts().policies).toBe(2);
+    expect((await counts()).merchants).toBe(2);
+    expect((await counts()).policies).toBe(2);
   });
 
   it('gives every new workspace a TEST sandbox when seeding is enabled', async () => {
@@ -85,7 +85,7 @@ describe('workspace registration', () => {
       organizationName: 'Navy Compilers',
     });
 
-    const cases = db()
+    const cases = await (await db())
       .select()
       .from(schema.recoveryCases)
       .where(eq(schema.recoveryCases.organizationId, result.organizationId))
@@ -119,7 +119,7 @@ describe('workspace registration', () => {
       })
     ).rejects.toMatchObject({ name: 'AuthError', code: 'WEAK_PASSWORD' });
 
-    expect(counts().organizations).toBe(0);
+    expect((await counts()).organizations).toBe(0);
   });
 
   it('authenticates case-insensitively and rejects wrong passwords', async () => {
@@ -169,7 +169,7 @@ describe('workspace registration', () => {
       organizationName: 'Same Name',
     });
 
-    const orgs = db().select().from(schema.organizations).all();
+    const orgs = await (await db()).select().from(schema.organizations).all();
     const slugs = new Set(orgs.map((o) => o.slug));
     expect(slugs.size).toBe(orgs.length);
     expect(a.organizationId).not.toBe(b.organizationId);

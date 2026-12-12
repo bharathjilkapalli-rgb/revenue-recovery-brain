@@ -43,30 +43,30 @@ export function cleanupDatabases(): void {
   }
 }
 
-export function db(): AppDatabase {
+export async function db(): Promise<AppDatabase> {
   return getDatabase();
 }
 
 /** Inserts an organisation row directly (bypasses registration scaffolding). */
-export function insertOrganization(id: string, name: string): void {
+export async function insertOrganization(id: string, name: string): Promise<void> {
   const now = new Date().toISOString();
-  db()
+  await (await db())
     .insert(schema.organizations)
     .values({ id, name, slug: id, razorpayWebhookSecret: null, createdAt: now, updatedAt: now })
     .run();
 }
 
 /** Creates a user with the given role in the given organisation. */
-export function insertUserWithRole(params: {
+export async function insertUserWithRole(params: {
   userId: string;
   email: string;
   organizationId: string;
   role: 'owner' | 'admin' | 'analyst' | 'viewer';
   passwordHash?: string;
-}): void {
+}): Promise<void> {
   const now = new Date().toISOString();
-  const database = db();
-  database
+  const database = await db();
+  await database
     .insert(schema.users)
     .values({
       id: params.userId,
@@ -77,7 +77,7 @@ export function insertUserWithRole(params: {
       updatedAt: now,
     })
     .run();
-  database
+  await database
     .insert(schema.memberships)
     .values({
       id: `mem_${params.userId}`,

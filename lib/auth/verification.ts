@@ -18,7 +18,7 @@ export async function sendVerificationEmail(
   email: string
 ): Promise<string | undefined> {
   try {
-    const { token } = createAuthToken(userId, 'EMAIL_VERIFY', EMAIL_VERIFY_TTL_MS);
+    const { token } = await createAuthToken(userId, 'EMAIL_VERIFY', EMAIL_VERIFY_TTL_MS);
     const link = `${requestOrigin(req)}/verify-email?token=${token}`;
 
     const result = await sendEmail({

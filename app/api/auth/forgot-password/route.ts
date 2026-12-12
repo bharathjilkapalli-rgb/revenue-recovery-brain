@@ -30,7 +30,8 @@ export async function POST(req: NextRequest) {
     const accountLimited = rateLimit(`auth:forgot:acct:${email}`, 5, 60 * 60_000);
     if (!accountLimited.ok) return tooManyRequests(accountLimited.retryAfterSeconds);
 
-    const user = getDatabase()
+    const db = await getDatabase();
+    const user = await db
       .select()
       .from(schema.users)
       .where(eq(schema.users.email, email))
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
 
     let devLink: string | undefined;
     if (user) {
-      const { token } = createAuthToken(user.id, 'PASSWORD_RESET', PASSWORD_RESET_TTL_MS);
+      const { token } = await createAuthToken(user.id, 'PASSWORD_RESET', PASSWORD_RESET_TTL_MS);
       const link = `${requestOrigin(req)}/reset-password?token=${token}`;
       try {
         const sent = await sendEmail({

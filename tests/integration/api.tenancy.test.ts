@@ -106,10 +106,10 @@ describe('multi-tenancy at the API boundary', () => {
     expect(allowed.status).toBe(200);
 
     // The write landed in A's store only — B's copy of that id is untouched.
-    expect(getStore(orgA.organizationId, 'TEST').getCaseById(uniqueCaseId)?.status).toBe(
+    expect((await getStore(orgA.organizationId, 'TEST').getCaseById(uniqueCaseId))?.status).toBe(
       'RECOVERY_READY'
     );
-    expect(getStore(orgB.organizationId, 'TEST').getCaseById(uniqueCaseId)).toBeNull();
+    expect(await getStore(orgB.organizationId, 'TEST').getCaseById(uniqueCaseId)).toBeNull();
   });
 
   it('unauthenticated API calls get 401', async () => {
@@ -131,7 +131,7 @@ describe('role guards', () => {
   }> {
     const owner = await registerOwner('owner@example.com', 'Role Org');
     const userId = `usr_${role}_test`;
-    insertUserWithRole({
+    await insertUserWithRole({
       userId,
       email: `${role}@example.com`,
       organizationId: owner.organizationId,
@@ -169,7 +169,7 @@ describe('role guards', () => {
       jsonPost('/api/test/simulate-event', { customerName: 'Analyst Case' }, cookie)
     );
     expect(sim.status).toBe(200);
-    expect(getStore(organizationId, 'TEST').getCases().length).toBeGreaterThan(6);
+    expect((await getStore(organizationId, 'TEST').getCases()).length).toBeGreaterThan(6);
 
     const write = await policy(
       jsonPost('/api/policy?env=TEST', { maximumRetryAttempts: 1 }, cookie)
